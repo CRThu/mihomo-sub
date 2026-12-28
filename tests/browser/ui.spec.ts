@@ -140,7 +140,10 @@ test.describe('浏览器真实交互 E2E（Playwright Chromium）', () => {
     await expect(ghIconLink).toHaveAttribute('href', 'https://github.com/CRTHu/mihomo-sub');
     const repoLink = page.getByRole('link', { name: '@CRTHu' });
     await expect(repoLink).toHaveAttribute('href', 'https://github.com/CRTHu/mihomo-sub');
-    await expect(page.locator('footer')).toContainText('v0.1.0');
+    const pkg = JSON.parse(await readFile(path.resolve(process.cwd(), 'package.json'), 'utf8')) as {
+      version: string;
+    };
+    await expect(page.locator('footer')).toContainText(`v${pkg.version}`);
 
     // 3. 导入本地完整 Clash Verge YAML（统一使用 CodeMirror YamlEditorBox）
     await page.getByRole('button', { name: '本地订阅', exact: true }).click();
