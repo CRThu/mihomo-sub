@@ -1,0 +1,17 @@
+services:
+  mihomo-sub:
+    image: ghcr.io/crthu/mihomo-sub:latest
+    container_name: mihomo-sub
+    restart: unless-stopped
+    ports:
+      # 默认仅绑定本机供 Caddy/Nginx 反代；局域网直连请改为 "8787:8787"
+      - "127.0.0.1:8787:8787"
+    environment:
+      - PORT=8787
+      - DATA_DIR=/data
+      # 可选：自定义订阅路径前缀（默认 /sub）
+      # - SUB_PATH=/sub
+      # 可选：首次启动自动初始化管理员密码（不设则在网页端引导初始化）
+      # - ADMIN_PASSWORD=change-me-please
+    volumes:
+      - ./data:/data
