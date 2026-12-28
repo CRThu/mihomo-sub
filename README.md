@@ -36,7 +36,7 @@
 
 ### 方式一：Docker / GHCR（推荐）
 
-直接拉取预构建镜像启动（需先推送首个 `v*` Tag 并在 GitHub Packages 将包设为 Public）：
+直接拉取预构建镜像启动：
 
 ```bash
 docker run -d --name mihomo-sub --restart unless-stopped \
