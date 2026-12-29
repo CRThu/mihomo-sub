@@ -447,8 +447,19 @@ export function TemplatesPage({
                           disabled={busy}
                           title={preset.title}
                           onClick={() => handleApplyPreset(preset)}
-                          className="rounded border border-slate-200 bg-slate-50 px-2 py-1 sm:py-0.5 text-xs text-slate-600 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 cursor-pointer transition-colors disabled:cursor-not-allowed disabled:opacity-60"
+                          className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1 sm:py-0.5 text-xs font-medium text-blue-700 hover:border-blue-300 hover:bg-blue-100 cursor-pointer transition-colors disabled:cursor-not-allowed disabled:opacity-60"
                         >
+                          <svg
+                            aria-hidden="true"
+                            viewBox="0 0 16 16"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            className="h-3.5 w-3.5 shrink-0"
+                          >
+                            <path d="M8 3.25v9.5M3.25 8h9.5" />
+                          </svg>
                           {preset.label}
                         </button>
                       ))}

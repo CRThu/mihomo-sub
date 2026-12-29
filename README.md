@@ -2,7 +2,7 @@
 
 # mihomo-sub
 
-面向 Clash Verge / Mihomo 的轻量化自托管订阅管理与转换工具
+面向 Mihomo 内核 Clash 系客户端的轻量化自托管订阅管理与转换工具
 
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/CRTHu/mihomo-sub)](https://github.com/CRTHu/mihomo-sub/releases)
@@ -11,6 +11,8 @@
 [![Docker](https://img.shields.io/badge/Deploy-Docker-2496ed.svg)](docker-compose.yml)
 
 </div>
+
+如果你使用 **Mihomo 内核的 Clash 系应用**（如 Clash Verge Rev、FlClash、Clash Mi、CMFA、OpenClash 等），想要一个比 `Sub-Store` 更轻量、不依赖公共 `subconverter` / `ACL4SSR` 在线转换（避免将原始订阅链接与节点信息交给第三方服务）的纯 YAML 自托管工具，这个仓库就是为此做的；`rule-providers` / `rules` 编辑器已内置 [clash-rules-mrs](https://github.com/CRThu/clash-rules-mrs) 预设标签，点一下即可带入。
 
 ## 核心特性
 
