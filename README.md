@@ -4,7 +4,7 @@
 
 面向 Mihomo 内核 Clash 系客户端的轻量化自托管订阅管理与转换工具
 
-[![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
+[![License](https://img.shields.io/badge/License-Apache_2.0--NC-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/CRTHu/mihomo-sub)](https://github.com/CRTHu/mihomo-sub/releases)
 [![CI](https://github.com/CRTHu/mihomo-sub/actions/workflows/ci.yml/badge.svg)](https://github.com/CRTHu/mihomo-sub/actions/workflows/ci.yml)
 [![Runtime](https://img.shields.io/badge/Runtime-Bun%20%26%20Node.js%20%E2%89%A5%2022.18-f472b6.svg)](#快速开始)
@@ -147,4 +147,4 @@ bun run bump patch
 
 ## License
 
-基于 [Apache License 2.0](LICENSE) 开源 · Copyright 2026 CRTHu
+基于 [Apache 2.0-NC](LICENSE) 协议发布（源码可用，非 OSI 开源协议）· Copyright 2026 CRTHu
