@@ -2,6 +2,7 @@ import { runProfilePipeline, type PipelineNodeItem, type PipelineResult } from '
 import {
   BUILTIN_PROXY_TARGETS,
   TEMPLATE_SLOTS,
+  cleanProxyGroupFieldsForType,
   isPlainObject,
   type Profile,
   type ProxyObject,
@@ -43,49 +44,45 @@ export interface ProxyGroupMacroTargets {
 }
 
 /**
- * 从选中的 proxy-groups 模板中按出现顺序提取去重后的 $FILTER:<target> 与 $SOURCE:<target>。
- * 前后端共用同一解析口径，确保订阅链接自动汇总的节点池与策略组展开一致。
+ * 从选中的 proxy-groups 模板经统一合并后，按出现顺序提取去重后的 $FILTER:<target> 与 $SOURCE:<target>。
+ * 复用 mergeProxyGroups 单一内核，杜绝后置模板以标量/异型覆盖 proxies 后产生宏采集漂移。
  */
 export function collectProxyGroupMacroTargets(
   proxyGroupTemplates: TemplateSnippetInput[],
 ): ProxyGroupMacroTargets {
-  const filterTargets: string[] = [];
-  const sourceTargets: string[] = [];
-  const seenFilters = new Set<string>();
-  const seenSources = new Set<string>();
-  // 与 collectUniqueProxyGroups 保持一致，先跳过会被丢弃的重复策略组，避免其拉取无用源
-  const seenGroupNames = new Set<string>();
-
+  const parsedEntries: Array<{ name: string; doc: Record<string, unknown> }> = [];
   for (const tpl of proxyGroupTemplates) {
-    let parsed: Record<string, unknown>;
     try {
-      parsed = validateTemplateSlotYaml('proxy-groups', tpl.content);
+      parsedEntries.push({
+        name: tpl.name,
+        doc: validateTemplateSlotYaml('proxy-groups', tpl.content),
+      });
     } catch {
       // 无效模板会在 composeMihomoConfig 中统一报 INVALID_TEMPLATE
       continue;
     }
-    const groups = parsed['proxy-groups'] as unknown[];
-    for (const g of groups) {
-      if (!isPlainObject(g)) continue;
-      if (typeof g.name === 'string' && g.name.trim()) {
-        if (seenGroupNames.has(g.name)) continue;
-        seenGroupNames.add(g.name);
-      }
-      if (!Array.isArray(g.proxies)) continue;
-      for (const entry of g.proxies) {
-        if (typeof entry !== 'string') continue;
-        if (entry.startsWith(FILTER_PREFIX)) {
-          const target = entry.slice(FILTER_PREFIX.length).trim();
-          if (target && !seenFilters.has(target)) {
-            seenFilters.add(target);
-            filterTargets.push(target);
-          }
-        } else if (entry.startsWith(SOURCE_PREFIX)) {
-          const target = entry.slice(SOURCE_PREFIX.length).trim();
-          if (target && !seenSources.has(target)) {
-            seenSources.add(target);
-            sourceTargets.push(target);
-          }
+  }
+  const { combinedGroups } = mergeProxyGroups(parsedEntries, []);
+  const filterTargets: string[] = [];
+  const sourceTargets: string[] = [];
+  const seenFilters = new Set<string>();
+  const seenSources = new Set<string>();
+
+  for (const { rawGroup: g } of combinedGroups) {
+    if (!isPlainObject(g) || !Array.isArray(g.proxies)) continue;
+    for (const entry of g.proxies) {
+      if (typeof entry !== 'string') continue;
+      if (entry.startsWith(FILTER_PREFIX)) {
+        const target = entry.slice(FILTER_PREFIX.length).trim();
+        if (target && !seenFilters.has(target)) {
+          seenFilters.add(target);
+          filterTargets.push(target);
+        }
+      } else if (entry.startsWith(SOURCE_PREFIX)) {
+        const target = entry.slice(SOURCE_PREFIX.length).trim();
+        if (target && !seenSources.has(target)) {
+          seenSources.add(target);
+          sourceTargets.push(target);
         }
       }
     }
@@ -158,6 +155,123 @@ export function resolveProxyGroupMacroRefs(
   };
 }
 
+function setOwnProp(target: Record<string, unknown>, key: string, value: unknown): void {
+  if (key === '__proto__') {
+    Object.defineProperty(target, key, {
+      value,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+    return;
+  }
+  target[key] = value;
+}
+
+function canonicalValueKey(value: unknown): string {
+  if (value === null || value === undefined || typeof value !== 'object') {
+    return `${typeof value}:${typeof value === 'string' ? JSON.stringify(value) : String(value)}`;
+  }
+  if (Array.isArray(value)) {
+    return `array:${JSON.stringify(value.map(canonicalValueKey))}`;
+  }
+  const obj = value as Record<string, unknown>;
+  const entries = Object.keys(obj)
+    .sort()
+    .map((k) => [k, canonicalValueKey(obj[k])]);
+  return `object:${JSON.stringify(entries)}`;
+}
+
+function mergeArraysUnique(
+  base: unknown[],
+  incoming: unknown[],
+): { merged: unknown[]; removedCount: number } {
+  const merged: unknown[] = [];
+  const seen = new Set<string>();
+  const combined = [...base, ...incoming];
+  let removedCount = 0;
+  for (const item of combined) {
+    const key = canonicalValueKey(item);
+    if (seen.has(key)) {
+      removedCount += 1;
+      continue;
+    }
+    seen.add(key);
+    merged.push(structuredClone(item));
+  }
+  return { merged, removedCount };
+}
+
+function recordLeafOwners(
+  segments: string[],
+  value: unknown,
+  owner: string,
+  keyOwners: Map<string, string>,
+): void {
+  const ownerKey = JSON.stringify(segments);
+  keyOwners.set(ownerKey, owner);
+  if (!isPlainObject(value)) {
+    return;
+  }
+  for (const [k, v] of Object.entries(value)) {
+    recordLeafOwners([...segments, k], v, owner, keyOwners);
+  }
+}
+
+/**
+ * 统一递归合并语义（所有槽位共用）：
+ * - 对象 + 对象：递归深合并子键
+ * - 数组 + 数组：按顺序追加去重（保留首次出现位置）
+ * - 标量或类型不一致：后者覆盖前者
+ */
+function deepMergeObject(
+  target: Record<string, unknown>,
+  incoming: Record<string, unknown>,
+  owner: string,
+  pathSegments: string[],
+  slotLabel: string,
+  keyOwners?: Map<string, string>,
+  issues?: ValidationIssue[],
+): void {
+  for (const [key, nextVal] of Object.entries(incoming)) {
+    const nextSegments = [...pathSegments, key];
+    const ownerKey = JSON.stringify(nextSegments);
+    const displayPath = nextSegments.join('.');
+    if (!Object.prototype.hasOwnProperty.call(target, key)) {
+      setOwnProp(target, key, structuredClone(nextVal));
+      if (keyOwners) recordLeafOwners(nextSegments, nextVal, owner, keyOwners);
+      continue;
+    }
+
+    const prevVal = target[key];
+    const prevOwner = keyOwners?.get(ownerKey) ?? '前置模板';
+    if (isPlainObject(prevVal) && isPlainObject(nextVal)) {
+      deepMergeObject(target[key] as Record<string, unknown>, nextVal, owner, nextSegments, slotLabel, keyOwners, issues);
+      continue;
+    }
+
+    if (Array.isArray(prevVal) && Array.isArray(nextVal)) {
+      const { merged } = mergeArraysUnique(prevVal, nextVal);
+      setOwnProp(target, key, merged);
+      keyOwners?.set(ownerKey, owner);
+      issues?.push({
+        level: 'warning',
+        code: 'TEMPLATE_ARRAY_MERGED',
+        message: `槽位 ${slotLabel} 中的列表「${displayPath}」已按顺序追加去重（模板「${prevOwner}」与「${owner}」）`,
+      });
+      continue;
+    }
+
+    setOwnProp(target, key, structuredClone(nextVal));
+    if (keyOwners) recordLeafOwners(nextSegments, nextVal, owner, keyOwners);
+    issues?.push({
+      level: 'warning',
+      code: 'TEMPLATE_KEY_OVERRIDDEN',
+      message: `槽位 ${slotLabel} 中的「${displayPath}」已由模板「${owner}」覆盖（原来源：「${prevOwner}」）`,
+    });
+  }
+}
+
 function mergeObjectSlot(
   slot: Exclude<TemplateSlot, 'proxy-groups' | 'rules'>,
   entries: Array<{ name: string; doc: Record<string, unknown> }>,
@@ -169,19 +283,7 @@ function mergeObjectSlot(
 
   for (const entry of entries) {
     const sourceObj = slot === 'base' ? entry.doc : (entry.doc[slot] as Record<string, unknown>);
-    for (const [key, value] of Object.entries(sourceObj)) {
-      const prevOwner = keyOwners.get(key);
-      if (prevOwner !== undefined) {
-        issues.push({
-          level: 'error',
-          code: 'DUPLICATE_TEMPLATE_KEY',
-          message: `槽位 ${slot} 存在重复键「${key}」（模板「${prevOwner}」与「${entry.name}」冲突）`,
-        });
-        continue;
-      }
-      keyOwners.set(key, entry.name);
-      merged[key] = structuredClone(value);
-    }
+    deepMergeObject(merged, sourceObj, entry.name, [], slot, keyOwners, issues);
   }
 
   return merged;
@@ -217,31 +319,51 @@ function parseTemplateSlots(
   return parsedSlots;
 }
 
-function collectUniqueProxyGroups(
+function mergeProxyGroups(
   pgEntries: Array<{ name: string; doc: Record<string, unknown> }>,
   issues: ValidationIssue[],
 ): { combinedGroups: Array<{ tplName: string; rawGroup: unknown }>; groupNameSet: Set<string> } {
   const combinedGroups: Array<{ tplName: string; rawGroup: unknown }> = [];
   const groupNameSet = new Set<string>();
-  const groupNameOwners = new Map<string, string>();
+  const groupIndexByName = new Map<string, number>();
 
   for (const entry of pgEntries) {
     const rawGroups = entry.doc['proxy-groups'] as unknown[];
     for (const g of rawGroups) {
       if (isPlainObject(g) && typeof g.name === 'string' && g.name.trim()) {
-        const prevOwner = groupNameOwners.get(g.name);
-        if (prevOwner !== undefined) {
+        const existingIdx = groupIndexByName.get(g.name);
+        if (existingIdx !== undefined) {
+          const existing = combinedGroups[existingIdx]!;
+          const target = existing.rawGroup as Record<string, unknown>;
+          const prevType = target.type;
+          const incomingType = g.type;
+          deepMergeObject(target, g, entry.name, [], 'proxy-groups');
+          let typeNote = '';
+          // 后者显式修改策略类型时，清理不适用于新标准类型的专有字段并如实提示
+          if (typeof incomingType === 'string' && incomingType !== prevType) {
+            const removed = cleanProxyGroupFieldsForType(target, incomingType);
+            typeNote =
+              removed.length > 0
+                ? `，类型改为 ${incomingType} 并已清理 ${removed.join(' / ')}`
+                : `，类型改为 ${incomingType}`;
+          }
           issues.push({
-            level: 'error',
-            code: 'DUPLICATE_PROXY_GROUP',
-            message: `策略组名「${g.name}」重复（模板「${prevOwner}」与「${entry.name}」冲突）`,
+            level: 'warning',
+            code: 'PROXY_GROUP_MERGED',
+            message: `策略组「${g.name}」已由模板「${entry.name}」与「${existing.tplName}」按序合并${typeNote}`,
           });
+          existing.tplName = entry.name;
           continue;
         }
-        groupNameOwners.set(g.name, entry.name);
+        groupIndexByName.set(g.name, combinedGroups.length);
         groupNameSet.add(g.name);
+        combinedGroups.push({ tplName: entry.name, rawGroup: structuredClone(g) });
+        continue;
       }
-      combinedGroups.push({ tplName: entry.name, rawGroup: g });
+      combinedGroups.push({
+        tplName: entry.name,
+        rawGroup: structuredClone(g),
+      });
     }
   }
 
@@ -323,11 +445,27 @@ function collectRuleReferencedTargets(rules: unknown[] | undefined): Set<string>
 
 function mergeRulesSlot(
   rulesEntries: Array<{ name: string; doc: Record<string, unknown> }> | undefined,
+  issues?: ValidationIssue[],
 ): unknown[] | undefined {
   if (!rulesEntries || rulesEntries.length === 0) return undefined;
-  const mergedRules: unknown[] = [];
-  for (const entry of rulesEntries) {
-    mergedRules.push(...structuredClone(entry.doc.rules as unknown[]));
+  // 单模板保持原样，避免与对象槽位语义冲突而静默改写单份规则
+  if (rulesEntries.length === 1) {
+    return structuredClone(rulesEntries[0]!.doc.rules as unknown[]);
+  }
+  let mergedRules = structuredClone(rulesEntries[0]!.doc.rules as unknown[]);
+  let totalRemoved = 0;
+  for (let i = 1; i < rulesEntries.length; i += 1) {
+    const entry = rulesEntries[i]!;
+    const { merged, removedCount } = mergeArraysUnique(mergedRules, entry.doc.rules as unknown[]);
+    mergedRules = merged;
+    totalRemoved += removedCount;
+  }
+  if (totalRemoved > 0) {
+    issues?.push({
+      level: 'warning',
+      code: 'TEMPLATE_ARRAY_MERGED',
+      message: `槽位 rules 多模板合并已按顺序追加并去重 ${totalRemoved} 条重复规则`,
+    });
   }
   return mergedRules;
 }
@@ -344,7 +482,11 @@ export function composeProfileStructureYaml(
   const document: Record<string, unknown> = {};
 
   const mergedBase = mergeObjectSlot('base', parsedSlots.base ?? [], scratchIssues);
-  if (mergedBase) Object.assign(document, mergedBase);
+  if (mergedBase) {
+    for (const [k, v] of Object.entries(mergedBase)) {
+      setOwnProp(document, k, v);
+    }
+  }
 
   for (const slot of ['dns', 'sniffer', 'tun', 'proxy-providers'] as const) {
     const merged = mergeObjectSlot(slot, parsedSlots[slot] ?? [], scratchIssues);
@@ -359,7 +501,7 @@ export function composeProfileStructureYaml(
 
   const pgEntries = parsedSlots['proxy-groups'];
   if (pgEntries && pgEntries.length > 0) {
-    const { combinedGroups } = collectUniqueProxyGroups(pgEntries, scratchIssues);
+    const { combinedGroups } = mergeProxyGroups(pgEntries, scratchIssues);
     document['proxy-groups'] = combinedGroups.map((item) => structuredClone(item.rawGroup));
   }
 
@@ -387,8 +529,9 @@ export function hasNativeProviderGroup(group: Record<string, unknown>): boolean 
 }
 
 /**
- * 合并多模板片段与处理后的 proxies，展开策略组 $FILTER: / $SOURCE: 占位符并执行显式冲突报错。
- * 对象/映射槽位遇到重复键直接报错；proxy-groups 遇到同名策略组直接报错；rules 按选中顺序拼接。
+ * 合并多模板片段与处理后的 proxies，展开策略组 $FILTER: / $SOURCE: 占位符并执行校验。
+ * 全槽位统一合并语义：对象递归深合并、数组按序追加去重（保留首次出现位置）、标量/异型后者覆盖前者；
+ * proxy-groups 按 name 原地递归合并，跨 type 自动清理不适用字段；覆盖与合并均附 warning 提示。
  */
 export function composeMihomoConfig(input: ComposeInput): ComposeResult {
   const issues: ValidationIssue[] = [...(input.initialIssues ?? [])];
@@ -439,7 +582,9 @@ export function composeMihomoConfig(input: ComposeInput): ComposeResult {
         });
       }
     }
-    Object.assign(document, mergedBase);
+    for (const [k, v] of Object.entries(mergedBase)) {
+      setOwnProp(document, k, v);
+    }
   }
 
   for (const slot of ['dns', 'sniffer', 'tun', 'proxy-providers'] as const) {
@@ -449,10 +594,10 @@ export function composeMihomoConfig(input: ComposeInput): ComposeResult {
 
   document.proxies = structuredClone(input.proxies);
 
-  const mergedRules = mergeRulesSlot(parsedSlots.rules);
+  const mergedRules = mergeRulesSlot(parsedSlots.rules, issues);
   const pgEntries = parsedSlots['proxy-groups'];
   if (pgEntries && pgEntries.length > 0) {
-    const { combinedGroups, groupNameSet } = collectUniqueProxyGroups(pgEntries, issues);
+    const { combinedGroups, groupNameSet } = mergeProxyGroups(pgEntries, issues);
 
     const pendingGroups: Array<{
       group: Record<string, unknown>;
@@ -475,6 +620,32 @@ export function composeMihomoConfig(input: ComposeInput): ComposeResult {
       const group = structuredClone(rawGroup);
       const groupName = typeof group.name === 'string' ? group.name : `#${i}`;
       const hasNativeProvider = hasNativeProviderGroup(group);
+
+      if (
+        Object.prototype.hasOwnProperty.call(group, 'type') &&
+        group.type !== undefined &&
+        typeof group.type !== 'string'
+      ) {
+        issues.push({
+          level: 'error',
+          code: 'INVALID_PROXY_GROUP',
+          message: `策略组「${groupName}」的 type 必须是字符串`,
+        });
+        continue;
+      }
+
+      if (
+        Object.prototype.hasOwnProperty.call(group, 'proxies') &&
+        group.proxies !== undefined &&
+        !Array.isArray(group.proxies)
+      ) {
+        issues.push({
+          level: 'error',
+          code: 'INVALID_PROXY_GROUP',
+          message: `策略组「${groupName}」的 proxies 必须是数组`,
+        });
+        continue;
+      }
 
       if (Array.isArray(group.proxies)) {
         const expanded: string[] = [];
@@ -693,7 +864,10 @@ export function composeMihomoConfig(input: ComposeInput): ComposeResult {
     }
   }
 
-  const mode = typeof document.mode === 'string' ? document.mode.toLowerCase() : 'rule';
+  const mode =
+    Object.prototype.hasOwnProperty.call(document, 'mode') && typeof document.mode === 'string'
+      ? document.mode.toLowerCase()
+      : 'rule';
   if (!mergedRules || mergedRules.length === 0) {
     if (mode !== 'global' && mode !== 'direct') {
       issues.push({
@@ -734,6 +908,7 @@ export function composeMihomoConfig(input: ComposeInput): ComposeResult {
   }
 
   const hasProxyProviders =
+    Object.prototype.hasOwnProperty.call(document, 'proxy-providers') &&
     isPlainObject(document['proxy-providers']) &&
     Object.keys(document['proxy-providers']).length > 0;
   if (keptItems.length === 0 && !hasProxyProviders) {

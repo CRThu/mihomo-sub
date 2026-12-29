@@ -168,13 +168,14 @@ export function NodeRuleEditor({ value, onChange }: NodeRuleEditorProps) {
             2. 重命名
           </h4>
           <span className="text-xs text-slate-400">
-            变量：<code className="text-slate-500">{'{source}'}</code>{' '}
+            先替换后拼前后缀 · 变量：<code className="text-slate-500">{'{source}'}</code>{' '}
             <code className="text-slate-500">{'{type}'}</code>{' '}
-            <code className="text-slate-500">{'{index}'}</code>
+            <code className="text-slate-500">{'{index}'}</code>{' '}
+            <code className="text-slate-500">{'{index:02}'}</code>（宽度 1–10）
           </span>
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
-          <label className="block space-y-1">
+          <label className="block min-w-0 space-y-1">
             <span className="text-xs text-slate-500">统一前缀</span>
             <input
               type="text"
@@ -184,7 +185,7 @@ export function NodeRuleEditor({ value, onChange }: NodeRuleEditorProps) {
               onChange={(e) => patch({ prefix: e.target.value })}
             />
           </label>
-          <label className="block space-y-1">
+          <label className="block min-w-0 space-y-1">
             <span className="text-xs text-slate-500">统一后缀</span>
             <input
               type="text"
@@ -201,7 +202,7 @@ export function NodeRuleEditor({ value, onChange }: NodeRuleEditorProps) {
             <span className="text-xs text-slate-500">查找替换表（按顺序正则替换）</span>
             <button
               type="button"
-              className="text-xs text-blue-600 hover:underline cursor-pointer"
+              className="min-h-[32px] px-1.5 text-xs text-blue-600 hover:underline cursor-pointer sm:min-h-0 sm:px-0"
               onClick={addReplacement}
             >
               + 添加替换
@@ -218,6 +219,7 @@ export function NodeRuleEditor({ value, onChange }: NodeRuleEditorProps) {
                     <div className="flex flex-wrap items-center gap-1.5">
                       <input
                         type="checkbox"
+                        className="shrink-0"
                         checked={rep.enabled}
                         onChange={(e) => updateReplacement(idx, { enabled: e.target.checked })}
                         title="启用"
@@ -231,7 +233,7 @@ export function NodeRuleEditor({ value, onChange }: NodeRuleEditorProps) {
                         value={rep.from}
                         onChange={(e) => updateReplacement(idx, { from: e.target.value })}
                       />
-                      <span className="text-xs text-slate-400">→</span>
+                      <span className="shrink-0 text-xs text-slate-400">→</span>
                       <input
                         type="text"
                         className="input flex-1 min-w-[90px] font-mono text-xs"
@@ -243,7 +245,7 @@ export function NodeRuleEditor({ value, onChange }: NodeRuleEditorProps) {
                         type="button"
                         disabled={idx === 0}
                         onClick={() => moveReplacement(idx, -1)}
-                        className="px-1 text-xs text-slate-500 hover:text-slate-900 disabled:text-slate-300 disabled:cursor-not-allowed cursor-pointer"
+                        className="flex min-h-[28px] min-w-[28px] items-center justify-center px-1 text-xs text-slate-500 hover:text-slate-900 disabled:text-slate-300 disabled:cursor-not-allowed cursor-pointer sm:min-h-0 sm:min-w-0"
                         aria-label="上移替换规则"
                         title="上移"
                       >
@@ -253,7 +255,7 @@ export function NodeRuleEditor({ value, onChange }: NodeRuleEditorProps) {
                         type="button"
                         disabled={idx === value.replacements.length - 1}
                         onClick={() => moveReplacement(idx, 1)}
-                        className="px-1 text-xs text-slate-500 hover:text-slate-900 disabled:text-slate-300 disabled:cursor-not-allowed cursor-pointer"
+                        className="flex min-h-[28px] min-w-[28px] items-center justify-center px-1 text-xs text-slate-500 hover:text-slate-900 disabled:text-slate-300 disabled:cursor-not-allowed cursor-pointer sm:min-h-0 sm:min-w-0"
                         aria-label="下移替换规则"
                         title="下移"
                       >
@@ -262,7 +264,7 @@ export function NodeRuleEditor({ value, onChange }: NodeRuleEditorProps) {
                       <button
                         type="button"
                         onClick={() => removeReplacement(idx)}
-                        className="px-1.5 text-xs text-slate-400 hover:text-red-600 cursor-pointer"
+                        className="flex min-h-[28px] min-w-[28px] items-center justify-center px-1.5 text-xs text-slate-400 hover:text-red-600 cursor-pointer sm:min-h-0 sm:min-w-0"
                         aria-label="删除替换规则"
                         title="删除"
                       >

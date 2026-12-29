@@ -277,33 +277,12 @@ export function App() {
   return (
     <div className="flex min-h-screen flex-col bg-slate-50">
       <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3">
-          <div className="flex items-center gap-4">
-            <span className="text-base font-bold tracking-tight text-slate-900">mihomo-sub</span>
-            <nav className="flex flex-wrap items-center gap-1">
-              {NAV_ITEMS.map((item) => (
-                <a
-                  key={item.key}
-                  href={item.path}
-                  aria-current={tab === item.key ? 'page' : undefined}
-                  onClick={(e) => {
-                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-                    e.preventDefault();
-                    navigateTab(item.key);
-                  }}
-                  className={`rounded-lg px-3 py-1.5 text-sm transition-colors ${
-                    tab === item.key
-                      ? 'bg-slate-900 font-medium text-white'
-                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                  }`}
-                >
-                  {item.label}
-                </a>
-              ))}
-            </nav>
-          </div>
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-2.5 px-4 py-3">
+          <span className="shrink-0 whitespace-nowrap text-base font-bold tracking-tight text-slate-900">
+            mihomo-sub
+          </span>
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2 md:order-3">
             <a
               href={REPO_URL}
               target="_blank"
@@ -314,10 +293,32 @@ export function App() {
             >
               <GitHubIcon className="h-4.5 w-4.5" />
             </a>
-            <button type="button" onClick={() => void handleLogout()} className="btn-secondary text-xs">
+            <button type="button" onClick={() => void handleLogout()} className="btn-secondary text-xs whitespace-nowrap">
               退出登录
             </button>
           </div>
+
+          <nav className="-mx-1 flex w-full items-center gap-1 overflow-x-auto px-1 pb-0.5 md:order-2 md:mx-0 md:w-auto md:flex-1 md:overflow-visible md:px-0 md:pb-0">
+            {NAV_ITEMS.map((item) => (
+              <a
+                key={item.key}
+                href={item.path}
+                aria-current={tab === item.key ? 'page' : undefined}
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                  e.preventDefault();
+                  navigateTab(item.key);
+                }}
+                className={`shrink-0 whitespace-nowrap rounded-lg px-2.5 py-2 text-sm transition-colors md:px-3 md:py-1.5 ${
+                  tab === item.key
+                    ? 'bg-slate-900 font-medium text-white'
+                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                }`}
+              >
+                {item.label}
+              </a>
+            ))}
+          </nav>
         </div>
       </header>
 

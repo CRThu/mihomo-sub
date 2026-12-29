@@ -276,8 +276,8 @@ export function RuleSetsPage({
         </div>
 
         <div className="grid lg:grid-cols-12">
-          {/* 左半：名称 + 绑定订阅源 + 筛选与重命名 */}
-          <div className="space-y-4 border-b border-slate-200 p-5 lg:col-span-6 lg:border-b-0 lg:border-r">
+          {/* 左半：名称 + 绑定订阅源 + 筛选与重命名（min-w-0 防止窄屏 Grid 被内部宽内容撑破并被 overflow-hidden 裁切） */}
+          <div className="min-w-0 space-y-4 border-b border-slate-200 p-4 sm:p-5 lg:col-span-6 lg:border-b-0 lg:border-r">
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="block space-y-1">
                 <span className="text-xs font-medium text-slate-600">筛选列表名称</span>
@@ -393,7 +393,7 @@ export function RuleSetsPage({
           </div>
 
           {/* 右半：实时节点列表预览（即为订阅链接可引用的最终产出） */}
-          <div className="flex flex-col gap-3 bg-slate-50/50 p-5 lg:col-span-6">
+          <div className="flex min-w-0 flex-col gap-3 bg-slate-50/50 p-4 sm:p-5 lg:col-span-6">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 <span className="text-sm font-semibold text-slate-800">节点列表预览</span>
@@ -418,7 +418,7 @@ export function RuleSetsPage({
                     key={key}
                     type="button"
                     onClick={() => setPreviewFilter(key)}
-                    className={`rounded-md px-2.5 py-0.5 cursor-pointer ${
+                    className={`rounded-md px-2.5 py-1.5 sm:py-0.5 cursor-pointer ${
                       previewFilter === key
                         ? 'bg-white font-medium text-slate-900 shadow-xs'
                         : 'text-slate-600'
@@ -449,7 +449,8 @@ export function RuleSetsPage({
                 </p>
               ) : sourceIds.length === 0 ? (
                 <p className="p-8 text-center text-xs text-slate-400">
-                  请在左侧勾选至少一个订阅源。
+                  <span className="lg:hidden">请在上方勾选至少一个订阅源。</span>
+                  <span className="hidden lg:inline">请在左侧勾选至少一个订阅源。</span>
                 </p>
               ) : previewLoading && preview.items.length === 0 ? (
                 <p className="p-8 text-center text-xs text-slate-400">正在读取节点...</p>

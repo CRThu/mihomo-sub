@@ -10,6 +10,7 @@ import { z } from 'zod';
 import {
   DEFAULT_FETCH_TIMEOUT_SECONDS,
   DEFAULT_REFRESH_INTERVAL_MINUTES,
+  DEFAULT_SUB_PATH,
   DEFAULT_USER_AGENT,
   MAX_REFRESH_INTERVAL_MINUTES,
   NodeRuleConfigSchema,
@@ -113,7 +114,7 @@ function sendMaybeGzip(
 
 /** 归一化订阅下发路径前缀，拦截根路径与保留前缀以免遮蔽管理 API 或静态资源 */
 export function normalizeSubPath(raw?: string): string {
-  if (raw === undefined || raw.trim() === '') return '/sub';
+  if (raw === undefined || raw.trim() === '') return DEFAULT_SUB_PATH;
   const stripped = raw.trim().replace(/^\/+|\/+$/g, '');
   if (!stripped) {
     throw new Error('SUB_PATH 不能为根路径 /');
@@ -1041,7 +1042,7 @@ export function createApp(options: AppOptions): Hono {
 
   // ---- Backup ----
   app.get('/api/backup', async () => {
-    const yamlText = await store.exportBackupYaml();
+    const yamlText = await store.exportBackupYaml({ resolvedSubPath: getActiveSubPath() });
     const stamp = new Date().toISOString().slice(0, 10);
     return new Response(yamlText, {
       status: 200,

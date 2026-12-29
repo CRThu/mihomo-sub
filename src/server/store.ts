@@ -13,6 +13,7 @@ import {
   type PipelineResult,
 } from '../shared/pipeline.ts';
 import {
+  DEFAULT_SUB_PATH,
   ProfileSchema,
   RuleSetSchema,
   SourceMetaSchema,
@@ -964,7 +965,7 @@ export class YamlStore {
   }
 
   // ---- Backup (不含 auth.yaml，避免导出密码哈希与会话密钥) ----
-  async exportBackupYaml(): Promise<string> {
+  async exportBackupYaml(options?: { resolvedSubPath?: string }): Promise<string> {
     const sourceCaches: Record<string, string> = {};
     for (const source of this.sources) {
       const raw = await readFileIfExists(this.sourceCachePath(source.id));
@@ -973,10 +974,15 @@ export class YamlStore {
       }
     }
     const templates = await this.listTemplatesWithContent();
+    // 始终显式写入当前生效的 subPath（含环境变量兜底），确保跨实例恢复结果可预期
+    const settings: AppSettings = {
+      ...structuredClone(this.settings),
+      subPath: options?.resolvedSubPath ?? this.settings.subPath ?? DEFAULT_SUB_PATH,
+    };
     const payload: BackupPayload = {
       formatVersion: 1,
       exportedAt: new Date().toISOString(),
-      ...(this.settings.subPath ? { settings: structuredClone(this.settings) } : {}),
+      settings,
       sources: this.listSources(),
       sourceCaches,
       ruleSets: this.listRuleSets(),
@@ -1037,9 +1043,14 @@ export class YamlStore {
       seenTokens.add(p.token);
     }
 
-    if (backup.settings && options?.validateSettings) {
+    // 缺省 settings 或 subPath 时统一补齐为默认 /sub，避免恢复旧备份后残留目标实例原有的自定义路径
+    const nextSettings: AppSettings = {
+      ...backup.settings,
+      subPath: backup.settings?.subPath ?? DEFAULT_SUB_PATH,
+    };
+    if (options?.validateSettings) {
       try {
-        options.validateSettings(backup.settings);
+        options.validateSettings(nextSettings);
       } catch (err) {
         if (err instanceof AppError) throw err;
         throw new AppError(
@@ -1060,6 +1071,19 @@ export class YamlStore {
         throw new AppError(
           400,
           `备份来源缓存「${sid}」YAML 校验失败：${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+
+    // 本地源没有上游 URL 可重新拉取，缺失缓存会导致节点静默为空，导入阶段直接拒绝
+    for (const source of backup.sources) {
+      if (
+        source.type === 'local' &&
+        !Object.prototype.hasOwnProperty.call(backup.sourceCaches, source.id)
+      ) {
+        throw new AppError(
+          400,
+          `备份本地订阅源「${source.name}」缺少对应的 YAML 缓存：${source.id}`,
         );
       }
     }
@@ -1136,15 +1160,11 @@ export class YamlStore {
           content: stringifyYaml({ items: backup.profiles }),
           temp: `${this.filePath('profiles.yaml')}.${nonce}.restore.tmp`,
         },
-        ...(backup.settings
-          ? [
-              {
-                target: this.filePath('settings.yaml'),
-                content: stringifyYaml(backup.settings),
-                temp: `${this.filePath('settings.yaml')}.${nonce}.restore.tmp`,
-              },
-            ]
-          : []),
+        {
+          target: this.filePath('settings.yaml'),
+          content: stringifyYaml(nextSettings),
+          temp: `${this.filePath('settings.yaml')}.${nonce}.restore.tmp`,
+        },
       ];
 
       const stagedTemps: string[] = [];
@@ -1194,9 +1214,7 @@ export class YamlStore {
       this.ruleSets = backup.ruleSets;
       this.templates = nextTemplateMetas;
       this.profiles = backup.profiles;
-      if (backup.settings) {
-        this.settings = backup.settings;
-      }
+      this.settings = nextSettings;
       this.revision += 1;
       this.sourceParsedCache.clear();
       this.templateContentCache.clear();

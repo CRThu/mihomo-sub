@@ -194,34 +194,350 @@ proxy-groups:
     expect(result.issues.some((i) => i.code === 'UNKNOWN_GROUP_MEMBER')).toBe(true);
   });
 
-  test('多模板出现重复键或同名策略组时直接报错阻止下发', () => {
+  test('全槽位统一合并语义：对象递归深合并、列表追加去重、标量/异型覆盖与同名策略组原地合并（含跨类型清理）', () => {
     const result = composeMihomoConfig({
       proxies: [],
       pipelineItems: [],
       templates: {
         base: [
-          { name: 'B1', content: 'mode: rule\nlog-level: info\n' },
-          { name: 'B2', content: 'mode: global\n' },
+          {
+            name: 'B1',
+            content: 'mode: rule\nlog-level: info\nhosts:\n  a.example.com: 1.1.1.1\n  b.example.com: 2.2.2.2\n',
+          },
+          {
+            name: 'B2',
+            content: 'mode: global\nhosts:\n  b.example.com: 3.3.3.3\n  c.example.com: 4.4.4.4\n',
+          },
+        ],
+        dns: [
+          {
+            name: 'D1',
+            content: `
+dns:
+  enable: true
+  fake-ip-filter:
+    - '*.lan'
+    - '+.local'
+  nameserver-policy:
+    '+.ts.net': 100.100.100.100
+  x-meta:
+    a: 1
+    b: 2
+  x-list-obj:
+    - a: 1
+      b: 2
+    - null
+`,
+          },
+          {
+            name: 'D2',
+            content: `
+dns:
+  fake-ip-filter:
+    - '+.local'
+    - '+.dirvt.com'
+  nameserver-policy:
+    '+.dirvt.com':
+      - https://doh.example/dns-query
+  x-meta: scalar-override
+  x-list-obj:
+    - b: 2
+      a: 1
+    - a: 3
+      b: 4
+    - null
+`,
+          },
         ],
         'rule-providers': [
-          { name: 'RP1', content: 'rule-providers:\n  cn:\n    type: http\n' },
+          { name: 'RP1', content: 'rule-providers:\n  cn:\n    type: http\n    interval: 86400\n' },
           { name: 'RP2', content: 'rule-providers:\n  cn:\n    type: file\n' },
         ],
         'proxy-groups': [
-          { name: 'PG1', content: 'proxy-groups:\n  - name: 节点选择\n    type: select\n    proxies: [DIRECT]\n' },
-          { name: 'PG2', content: 'proxy-groups:\n  - name: 节点选择\n    type: select\n    proxies: [REJECT]\n' },
+          {
+            name: 'PG1',
+            content: `
+proxy-groups:
+  - name: 主组
+    type: url-test
+    url: https://www.gstatic.com/generate_204
+    interval: 300
+    tolerance: 50
+    proxies:
+      - DIRECT
+  - name: 末组
+    type: select
+    proxies:
+      - REJECT
+  - name: 切类型组
+    type: url-test
+    url: https://www.gstatic.com/generate_204
+    interval: 120
+    tolerance: 30
+    proxies:
+      - DIRECT
+`,
+          },
+          {
+            name: 'PG2',
+            content: `
+proxy-groups:
+  - name: 主组
+    type: fallback
+    interval: 60
+    proxies:
+      - DIRECT
+      - REJECT
+  - name: 切类型组
+    type: select
+    proxies:
+      - COMPATIBLE
+`,
+          },
+        ],
+        rules: [
+          { name: 'R1', content: 'rules:\n  - DOMAIN,a.example.com,DIRECT\n  - DOMAIN,b.example.com,DIRECT\n' },
+          { name: 'R2', content: 'rules:\n  - DOMAIN,a.example.com,DIRECT\n  - MATCH,主组\n' },
         ],
       },
     });
 
-    expect(result.hasErrors).toBe(true);
-    const dupKeys = result.issues.filter((i) => i.code === 'DUPLICATE_TEMPLATE_KEY' && i.level === 'error');
-    const dupGroups = result.issues.filter((i) => i.code === 'DUPLICATE_PROXY_GROUP' && i.level === 'error');
-    expect(dupKeys).toHaveLength(2);
-    expect(dupGroups).toHaveLength(1);
-    expect(dupKeys[0]?.message).toContain('mode');
-    expect(dupKeys[1]?.message).toContain('cn');
-    expect(dupGroups[0]?.message).toContain('节点选择');
+    expect(result.hasErrors).toBe(false);
+    expect(result.document.mode).toBe('global');
+    expect(result.document.hosts).toEqual({
+      'a.example.com': '1.1.1.1',
+      'b.example.com': '3.3.3.3',
+      'c.example.com': '4.4.4.4',
+    });
+    expect(result.document.dns).toEqual({
+      enable: true,
+      'fake-ip-filter': ['*.lan', '+.local', '+.dirvt.com'],
+      'nameserver-policy': {
+        '+.ts.net': '100.100.100.100',
+        '+.dirvt.com': ['https://doh.example/dns-query'],
+      },
+      'x-meta': 'scalar-override',
+      'x-list-obj': [{ a: 1, b: 2 }, null, { a: 3, b: 4 }],
+    });
+    expect(result.document['rule-providers']).toEqual({
+      cn: { type: 'file', interval: 86400 },
+    });
+    // rules 追加去重并保留首次出现顺序
+    expect(result.document.rules).toEqual([
+      'DOMAIN,a.example.com,DIRECT',
+      'DOMAIN,b.example.com,DIRECT',
+      'MATCH,主组',
+    ]);
+    // 同名策略组保持原位置原地合并，跨 type 清理不适用字段
+    const groups = result.document['proxy-groups'] as Array<Record<string, unknown>>;
+    expect(groups.map((g) => g.name)).toEqual(['主组', '末组', '切类型组']);
+    expect(groups[0]).toEqual({
+      name: '主组',
+      type: 'fallback',
+      url: 'https://www.gstatic.com/generate_204',
+      interval: 60,
+      proxies: ['DIRECT', 'REJECT'],
+    });
+    expect(groups[2]).toEqual({
+      name: '切类型组',
+      type: 'select',
+      proxies: ['DIRECT', 'COMPATIBLE'],
+    });
+
+    const overridden = result.issues.filter((i) => i.code === 'TEMPLATE_KEY_OVERRIDDEN' && i.level === 'warning');
+    expect(overridden.some((i) => i.message.includes('mode') && i.message.includes('B1') && i.message.includes('B2'))).toBe(true);
+    expect(overridden.some((i) => i.message.includes('hosts.b.example.com'))).toBe(true);
+    expect(overridden.some((i) => i.message.includes('x-meta'))).toBe(true);
+    expect(overridden.some((i) => i.message.includes('cn.type'))).toBe(true);
+    // 无交集的子键合并不得产生多余容器键警告
+    expect(overridden.some((i) => i.message.includes('「nameserver-policy」'))).toBe(false);
+
+    const arrayMerged = result.issues.filter((i) => i.code === 'TEMPLATE_ARRAY_MERGED' && i.level === 'warning');
+    expect(arrayMerged.some((i) => i.message.includes('fake-ip-filter'))).toBe(true);
+    expect(arrayMerged.some((i) => i.message.includes('x-list-obj'))).toBe(true);
+
+    const pgMerged = result.issues.filter((i) => i.code === 'PROXY_GROUP_MERGED' && i.level === 'warning');
+    expect(pgMerged).toHaveLength(2);
+    expect(pgMerged[0]?.message).toContain('fallback');
+    expect(pgMerged[1]?.message).toContain('select');
+
+    // __proto__ 键安全写入自身属性，不得替换 document 原型、污染 Object.prototype 或欺骗 mode/proxy-providers 校验
+    const protoRes = composeMihomoConfig({
+      proxies: [],
+      pipelineItems: [],
+      templates: {
+        base: [
+          { name: 'P1', content: '{"__proto__":{"polluted":"yes","mode":"global"}}\n' },
+          { name: 'P2', content: '{"__proto__":{"polluted":"no","mode":"global","proxy-providers":{"fake":{}}}}\n' },
+        ],
+      },
+    });
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    expect(Object.getPrototypeOf(protoRes.document)).toBe(Object.prototype);
+    expect(Object.prototype.hasOwnProperty.call(protoRes.document, '__proto__')).toBe(true);
+    expect(protoRes.document.polluted).toBeUndefined();
+    expect(protoRes.document.mode).toBeUndefined();
+    expect(protoRes.yaml).toContain('__proto__:');
+    expect(protoRes.issues.some((i) => i.code === 'NO_RULES_OUTPUT')).toBe(true);
+    expect(protoRes.issues.some((i) => i.code === 'NO_PROXIES_OUTPUT')).toBe(true);
+    expect(protoRes.hasErrors).toBe(false);
+
+    const nullProtoRes = composeMihomoConfig({
+      proxies: [],
+      pipelineItems: [],
+      templates: {
+        base: [{ name: 'PN', content: '{"__proto__": null, "mode": "rule"}\n' }],
+      },
+    });
+    expect(Object.getPrototypeOf(nullProtoRes.document)).toBe(Object.prototype);
+    expect(Object.prototype.hasOwnProperty.call(nullProtoRes.document, '__proto__')).toBe(true);
+    const nullProtoStruct = composeProfileStructureYaml({
+      base: [{ name: 'PN', content: '{"__proto__": null, "mode": "rule"}\n' }],
+    });
+    expect(nullProtoStruct).toContain('__proto__: null');
+
+    // canonicalValueKey 必须对嵌套数组与对象键/值无碰撞
+    const collisionRes = composeMihomoConfig({
+      proxies: [],
+      pipelineItems: [],
+      templates: {
+        dns: [
+          {
+            name: 'C1',
+            content: `
+dns:
+  x-nested:
+    - ["a,string:b"]
+    - ["a", "b"]
+  x-objs:
+    - a: '1,"b":number:2'
+    - a: "1"
+      b: 2
+    - a: '1,"b":string:2'
+`,
+          },
+          {
+            name: 'C2',
+            content: `
+dns:
+  x-nested:
+    - ["c"]
+  x-objs:
+    - a: "1"
+      b: "2"
+    - c: 3
+`,
+          },
+        ],
+      },
+    });
+    const cDns = collisionRes.document.dns as Record<string, unknown>;
+    expect(cDns['x-nested']).toEqual([['a,string:b'], ['a', 'b'], ['c']]);
+    expect(cDns['x-objs']).toEqual([
+      { a: '1,"b":number:2' },
+      { a: '1', b: 2 },
+      { a: '1,"b":string:2' },
+      { a: '1', b: '2' },
+      { c: 3 },
+    ]);
+
+    // keyOwners 路径编码不得混淆含点键名，且 rules 单模板保留重复、多模板去重并告警
+    const dotKeyRes = composeMihomoConfig({
+      proxies: [],
+      pipelineItems: [],
+      templates: {
+        base: [
+          { name: 'T1', content: 'hosts:\n  a:\n    "b.c": 1.1.1.1\n' },
+          { name: 'T2', content: 'hosts:\n  "a.b":\n    c: 2.2.2.2\n' },
+          { name: 'T3', content: 'hosts:\n  a:\n    "b.c": 3.3.3.3\n' },
+        ],
+        rules: [
+          { name: 'R1', content: 'rules:\n  - DOMAIN,dup.example.com,DIRECT\n  - DOMAIN,dup.example.com,DIRECT\n' },
+        ],
+      },
+    });
+    const dotWarn = dotKeyRes.issues.find((i) => i.code === 'TEMPLATE_KEY_OVERRIDDEN');
+    expect(dotWarn?.message).toContain('T1');
+    expect(dotWarn?.message).not.toContain('T2');
+    expect(dotKeyRes.document.rules).toEqual([
+      'DOMAIN,dup.example.com,DIRECT',
+      'DOMAIN,dup.example.com,DIRECT',
+    ]);
+
+    const multiRuleDupRes = composeMihomoConfig({
+      proxies: [],
+      pipelineItems: [],
+      templates: {
+        rules: [
+          { name: 'R1', content: 'rules:\n  - DOMAIN,a.example.com,DIRECT\n' },
+          { name: 'R2', content: 'rules:\n  - DOMAIN,a.example.com,DIRECT\n  - MATCH,DIRECT\n' },
+        ],
+      },
+    });
+    expect(multiRuleDupRes.document.rules).toEqual(['DOMAIN,a.example.com,DIRECT', 'MATCH,DIRECT']);
+    expect(
+      multiRuleDupRes.issues.some((i) => i.code === 'TEMPLATE_ARRAY_MERGED' && i.level === 'warning'),
+    ).toBe(true);
+
+    // 跨自定义未知类型 smart 不误报已清理；非数组 proxies 与非字符串 type 显式报错阻止下发，且宏采集不漂移
+    const customAndInvalid = composeMihomoConfig({
+      proxies: [],
+      pipelineItems: [],
+      templates: {
+        'proxy-groups': [
+          {
+            name: 'PG1',
+            content: `
+proxy-groups:
+  - name: 自定义切类型
+    type: url-test
+    tolerance: 50
+    proxies: [DIRECT]
+  - name: 非数组覆盖
+    type: select
+    proxies:
+      - $FILTER:被覆盖宏
+  - name: 非字符串类型
+    type: select
+    proxies: [DIRECT]
+`,
+          },
+          {
+            name: 'PG2',
+            content: `
+proxy-groups:
+  - name: 自定义切类型
+    type: smart
+  - name: 非数组覆盖
+    proxies: DIRECT
+  - name: 非字符串类型
+    type: 123
+`,
+          },
+        ],
+      },
+    });
+    expect(customAndInvalid.hasErrors).toBe(true);
+    expect(customAndInvalid.issues.filter((i) => i.code === 'INVALID_PROXY_GROUP')).toHaveLength(2);
+    const smartWarn = customAndInvalid.issues.find(
+      (i) => i.code === 'PROXY_GROUP_MERGED' && i.message.includes('自定义切类型'),
+    );
+    expect(smartWarn?.message).toContain('类型改为 smart');
+    expect(smartWarn?.message).not.toContain('已清理');
+    const customGroup = (customAndInvalid.document['proxy-groups'] as Array<Record<string, unknown>>)[0];
+    expect(customGroup?.tolerance).toBe(50);
+
+    const targetsAfterOverride = collectProxyGroupMacroTargets([
+      {
+        name: 'PG1',
+        content: 'proxy-groups:\n  - name: G\n    type: select\n    proxies:\n      - $FILTER:被覆盖宏\n',
+      },
+      {
+        name: 'PG2',
+        content: 'proxy-groups:\n  - name: G\n    proxies: DIRECT\n',
+      },
+    ]);
+    expect(targetsAfterOverride).toEqual({ filterTargets: [], sourceTargets: [] });
   });
 
   test('孤立空策略组自动省略，被其他组或 rules 引用的空策略组回退 DIRECT 并警告', () => {
@@ -367,8 +683,8 @@ proxy-groups:
     expect(yaml).toContain('proxy-groups:\n  - name: PROXY');
     expect(yaml).toContain('- $FILTER:m.jp');
     expect(yaml).toContain('- $SOURCE:oc1');
+    expect(yaml).toContain('- REJECT');
     expect(yaml).toContain('rules:\n  - GEOIP,CN,DIRECT\n  - MATCH,PROXY');
-    expect(yaml).not.toContain('REJECT');
 
     const empty = composeProfileStructureYaml({});
     expect(empty).toContain('proxies: []');
@@ -675,7 +991,7 @@ proxy-groups:
     ]);
   });
 
-  test('P2-9/P2-12 丢弃重复策略组不拉取无用宏源、检测策略组循环引用与 base 保留键警告', () => {
+  test('同名策略组合并时收集全部宏源，并检测策略组循环引用与 base 保留键警告', () => {
     const targets = collectProxyGroupMacroTargets([
       {
         name: 'T1',
@@ -683,11 +999,11 @@ proxy-groups:
       },
       {
         name: 'T2',
-        content: 'proxy-groups:\n  - name: PROXY\n    type: select\n    proxies:\n      - $SOURCE:src_dropped\n      - $FILTER:rs_dropped\n',
+        content: 'proxy-groups:\n  - name: PROXY\n    type: select\n    proxies:\n      - $SOURCE:src_extra\n      - $FILTER:rs_extra\n',
       },
     ]);
-    expect(targets.sourceTargets).toEqual(['src_used']);
-    expect(targets.filterTargets).toEqual([]);
+    expect(targets.sourceTargets).toEqual(['src_used', 'src_extra']);
+    expect(targets.filterTargets).toEqual(['rs_extra']);
 
     const res = composeMihomoConfig({
       proxies: [],

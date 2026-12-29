@@ -123,7 +123,7 @@ proxy-groups:
     expect(noProxies.groups[0]?.proxies).toBeUndefined();
   });
 
-  test('switchProxyGroupType 清理隐藏的专有字段并保留共享及自定义字段', () => {
+  test('switchProxyGroupType 清理隐藏的专有字段、按需填入显式默认值并保留共享及自定义字段', () => {
     const baseShared = {
       name: '测试组',
       proxies: ['$FILTER:香港'],
@@ -138,6 +138,35 @@ proxy-groups:
       icon: 'https://example.com/icon.png',
       'x-custom': 'keep',
     };
+
+    // select -> url-test / fallback / load-balance：仅对未设置项填入默认值，expected-status 与 tolerance 留空
+    const selectGroup = { ...baseShared, type: 'select' };
+    const selectToFallback = switchProxyGroupType(selectGroup, 'fallback');
+    expect(selectToFallback).toEqual({
+      ...baseShared,
+      type: 'fallback',
+      url: 'https://www.gstatic.com/generate_204',
+      interval: 300,
+      timeout: 5000,
+      'max-failed-times': 5,
+      lazy: true,
+    });
+    expect('expected-status' in selectToFallback).toBe(false);
+    expect('tolerance' in selectToFallback).toBe(false);
+    expect('strategy' in selectToFallback).toBe(false);
+    // 切换不得污染原对象
+    expect('url' in selectGroup).toBe(false);
+
+    const selectToLb = switchProxyGroupType(selectGroup, 'load-balance');
+    expect(selectToLb.strategy).toBe('consistent-hashing');
+    expect(selectToLb.url).toBe('https://www.gstatic.com/generate_204');
+
+    // 同类型切换保持原样，不强行补写用户清空的字段
+    expect(switchProxyGroupType(selectGroup, 'select')).toEqual(selectGroup);
+    expect(switchProxyGroupType({ ...baseShared, type: 'fallback' }, 'fallback')).toEqual({
+      ...baseShared,
+      type: 'fallback',
+    });
 
     const loadBalance = {
       ...baseShared,
@@ -183,6 +212,7 @@ proxy-groups:
     expect(toLoadBalance).toEqual({
       ...baseShared,
       type: 'load-balance',
+      strategy: 'consistent-hashing',
       url: 'https://www.gstatic.com/generate_204',
       interval: 120,
       timeout: 3000,
@@ -192,8 +222,52 @@ proxy-groups:
     });
     expect('tolerance' in toLoadBalance).toBe(false);
 
-    // 切向未知自定义类型时不误删原字段
+    // 切向未知自定义类型时不误删原字段且不注入默认值
     const toCustom = switchProxyGroupType(urlTest, 'smart');
     expect(toCustom).toEqual({ ...urlTest, type: 'smart' });
+
+    // YAML 空键解析为 null（如 url:\n / interval:\n / strategy:\n）时同样应补默认值；type 为 undefined 切换时正常补全
+    const nullFieldsToLb = switchProxyGroupType(
+      {
+        name: '空值组',
+        type: 'select',
+        url: null,
+        interval: null,
+        timeout: null,
+        strategy: null,
+        proxies: ['DIRECT'],
+      },
+      'load-balance',
+    );
+    expect(nullFieldsToLb).toEqual({
+      name: '空值组',
+      type: 'load-balance',
+      url: 'https://www.gstatic.com/generate_204',
+      interval: 300,
+      timeout: 5000,
+      'max-failed-times': 5,
+      lazy: true,
+      strategy: 'consistent-hashing',
+      proxies: ['DIRECT'],
+    });
+    const undefTypeToUrlTest = switchProxyGroupType(
+      { name: '无类型组', proxies: ['DIRECT'] },
+      'url-test',
+    );
+    expect(undefTypeToUrlTest.url).toBe('https://www.gstatic.com/generate_204');
+    expect(undefTypeToUrlTest.interval).toBe(300);
+
+    // 解析已有 YAML 时不得静默补写默认值
+    const parsedSparse = parseProxyGroupsYaml(
+      'proxy-groups:\n  - name: 精简组\n    type: fallback\n    interval: 60\n    proxies: [DIRECT]\n',
+    );
+    expect(parsedSparse.ok).toBe(true);
+    if (!parsedSparse.ok) return;
+    expect(parsedSparse.groups[0]).toEqual({
+      name: '精简组',
+      type: 'fallback',
+      interval: 60,
+      proxies: ['DIRECT'],
+    });
   });
 });

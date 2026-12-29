@@ -226,8 +226,76 @@ describe('节点筛选与订阅合并流水线', () => {
       config: rule,
       sources: [{ id: 's', name: 'S', proxies: [makeProxy('HK-01', 'vless'), makeProxy('US-01', 'ss')] }],
     });
-    expect(res.proxies.map((p) => p.name)).toEqual(['HK-01']);
+    expect(res.proxies.map((p) => p.name)).toEqual(['[vless] HK-01']);
     expect(res.stats.dropped).toBe(1);
+  });
+
+  test('重命名支持替换中解析 {source}/{type}（单次防串扰与防 $ 注入）、{index:02} 补零及先替换后拼前后缀', () => {
+    const rule = createEmptyNodeRule();
+    rule.prefix = '{source}.';
+    rule.suffix = ' [{type}]';
+    rule.replacements = [
+      { from: '^.*?(\\d+(?:\\.\\d+)?)倍.*$', to: '美国{index:02} [$1X]', enabled: true },
+      { from: '^(?!美国\\{index).*$', to: '美国{index:03}', enabled: true },
+    ];
+    const proxies = Array.from({ length: 10 }, (_, i) =>
+      makeProxy(i === 0 ? 'us01-0.1倍' : `us${i + 1}`, 'vless'),
+    );
+    const res = runFilterListPreview({
+      id: 'rs_rename',
+      name: '美国',
+      config: rule,
+      sources: [{ id: 's1', name: 'pqjc', proxies }],
+    });
+    expect(res.proxies.map((p) => p.name)).toEqual([
+      'pqjc.美国01 [0.1X] [vless]',
+      'pqjc.美国002 [vless]',
+      'pqjc.美国003 [vless]',
+      'pqjc.美国004 [vless]',
+      'pqjc.美国005 [vless]',
+      'pqjc.美国006 [vless]',
+      'pqjc.美国007 [vless]',
+      'pqjc.美国008 [vless]',
+      'pqjc.美国009 [vless]',
+      'pqjc.美国010 [vless]',
+    ]);
+
+    // 宽度 1..10 合法且 10 不被 [1-9] 截断；0 / 00 / 002 / 11 / 99 保留字面量；单次替换防 {type}/$1 串扰
+    const safeRule = createEmptyNodeRule();
+    safeRule.prefix = '$$ ';
+    safeRule.suffix = ' $$';
+    safeRule.replacements = [
+      {
+        from: '^(node)(\\d+)$',
+        to: '{source}|{type}|$2|{index:1}|{index:10}|{index:010}|{index:0}|{index:00}|{index:002}|{index:011}|{index:99}',
+        enabled: true,
+      },
+    ];
+    const safeRes = runFilterListPreview({
+      id: 'rs_safe',
+      name: '防串扰',
+      config: safeRule,
+      sources: [{ id: 's2', name: '{type}-A$2', proxies: [makeProxy('node7', 'trojan')] }],
+    });
+    expect(safeRes.proxies.map((p) => p.name)).toEqual([
+      '$$ {type}-A$2|trojan|7|1|0000000001|0000000001|{index:0}|{index:00}|{index:002}|{index:011}|{index:99} $$',
+    ]);
+
+    // 触发替换膨胀截断后，超长前后缀不得绕过 MAX_NODE_NAME_LENGTH
+    const affixBombRule = createEmptyNodeRule();
+    affixBombRule.prefix = 'P'.repeat(400);
+    affixBombRule.suffix = 'S'.repeat(400);
+    affixBombRule.replacements = [{ from: '.*', to: '$&$&', enabled: true }];
+    const affixBombRes = runFilterListPreview({
+      id: 'rs_affix_bomb',
+      name: '前后缀上限',
+      config: affixBombRule,
+      sources: [{ id: 's3', name: 'S', proxies: [makeProxy('N'.repeat(300))] }],
+    });
+    expect(
+      affixBombRes.issues.filter((i) => i.code === 'NODE_NAME_EXPANSION_STOPPED').length,
+    ).toBeGreaterThanOrEqual(2);
+    expect(affixBombRes.proxies[0]!.name.length).toBeLessThanOrEqual(MAX_NODE_NAME_LENGTH);
   });
 
   test('P1-4/P2-10/P2-22 校验上限、无歧义 nodeKey、防替换膨胀、去重 sourceIds 且不截断千级节点', () => {

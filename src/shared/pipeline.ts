@@ -124,8 +124,21 @@ function compileMatcherList(
   return result;
 }
 
-function applyAffixTemplate(template: string, sourceName: string, type: string): string {
-  return template.replaceAll('{source}', sourceName).replaceAll('{type}', type);
+const RENAME_VAR_REGEX = /\{(source|type)\}/g;
+// 限制补零宽度在 1..10（10 置于交替前避免被 [1-9] 提前截断），防止恶意超大宽度耗尽内存
+const INDEX_PLACEHOLDER_REGEX = /\{index(?::0?(10|[1-9]))?\}/g;
+
+/** 单次扫描替换 {source}/{type}，杜绝替换值含另一占位符时的二次串扰与正则反向引用注入 */
+function resolveRenameVars(
+  template: string,
+  sourceName: string,
+  type: string,
+  escapeDollar: boolean,
+): string {
+  return template.replace(RENAME_VAR_REGEX, (_, token: string) => {
+    const value = token === 'source' ? sourceName : type;
+    return escapeDollar ? value.replaceAll('$', '$$$$') : value;
+  });
 }
 
 function cloneProxy(proxy: ProxyObject): ProxyObject {
@@ -188,7 +201,9 @@ function applyFilterConfig(
   const includeMatchers = compileMatcherList(config.include, `${label}包含条件`, issues);
   const excludeMatchers = compileMatcherList(config.exclude, `${label}排除条件`, issues);
 
-  const compiledReplacements: Array<{ apply: (name: string) => string }> = [];
+  const compiledReplacements: Array<{
+    apply: (name: string, sourceName: string, type: string) => string;
+  }> = [];
   for (const rule of config.replacements) {
     if (!rule.enabled || !rule.from) continue;
     if (rule.from.length > MAX_REGEX_LENGTH) {
@@ -210,7 +225,8 @@ function applyFilterConfig(
     try {
       const regex = new RegExp(rule.from, 'giu');
       compiledReplacements.push({
-        apply: (name) => name.replace(regex, rule.to),
+        apply: (name, sourceName, type) =>
+          name.replace(regex, resolveRenameVars(rule.to, sourceName, type, true)),
       });
     } catch (err) {
       issues.push({
@@ -235,14 +251,8 @@ function applyFilterConfig(
     }
 
     const beforeStage = item.currentName;
-    if (config.prefix) {
-      item.currentName = applyAffixTemplate(config.prefix, item.sourceName, item.type) + item.currentName;
-    }
-    if (config.suffix) {
-      item.currentName = item.currentName + applyAffixTemplate(config.suffix, item.sourceName, item.type);
-    }
     for (const rep of compiledReplacements) {
-      const nextName = rep.apply(item.currentName);
+      const nextName = rep.apply(item.currentName, item.sourceName, item.type);
       // 阻断 $&$& 等自放大替换链导致单节点名指数膨胀与内存溢出
       if (nextName.length > MAX_NODE_NAME_LENGTH) {
         issues.push({
@@ -254,19 +264,41 @@ function applyFilterConfig(
       }
       item.currentName = nextName;
     }
+    // 先完成主体替换并兜底空名，再拼统一前后缀，保证 ^.+$ 全量改名不会冲掉前缀/后缀
     item.currentName = item.currentName.trim() || item.rawName;
+    const prefixText = config.prefix
+      ? resolveRenameVars(config.prefix, item.sourceName, item.type, false)
+      : '';
+    const suffixText = config.suffix
+      ? resolveRenameVars(config.suffix, item.sourceName, item.type, false)
+      : '';
+    if (prefixText || suffixText) {
+      const affixed = prefixText + item.currentName + suffixText;
+      if (affixed.length > MAX_NODE_NAME_LENGTH) {
+        issues.push({
+          level: 'warning',
+          code: 'NODE_NAME_EXPANSION_STOPPED',
+          message: `${label}中节点「${item.rawName}」拼接前后缀后超过 ${MAX_NODE_NAME_LENGTH} 字符，已跳过前后缀`,
+        });
+      } else {
+        item.currentName = affixed;
+      }
+    }
     if (item.currentName !== beforeStage) {
       item.steps.push(`${label}改名`);
     }
   }
 
-  // 在筛选列表内部解析 {index}，保证「节点筛选」预览与进入「订阅链接」后的命名一致
+  // 在筛选列表内部解析 {index} 与 {index:02}..{index:10}，保证预览与下发命名严格一致
   let keptIndex = 0;
   for (const item of candidates) {
     if (item.status !== 'kept') continue;
     keptIndex += 1;
-    if (item.currentName.includes('{index}')) {
-      item.currentName = item.currentName.replaceAll('{index}', String(keptIndex));
+    if (item.currentName.includes('{index')) {
+      item.currentName = item.currentName.replace(INDEX_PLACEHOLDER_REGEX, (_, widthStr?: string) => {
+        const raw = String(keptIndex);
+        return widthStr ? raw.padStart(Number(widthStr), '0') : raw;
+      });
     }
   }
 }

@@ -1,18 +1,12 @@
-import { isPlainObject } from '../shared/schema.ts';
+import {
+  DEFAULT_HEALTH_CHECK_PARAMS,
+  DEFAULT_LOAD_BALANCE_STRATEGY,
+  HEALTH_CHECK_GROUP_TYPES,
+  STANDARD_GROUP_TYPES,
+  cleanProxyGroupFieldsForType,
+  isPlainObject,
+} from '../shared/schema.ts';
 import { parseYamlObject, stringifyYaml } from '../shared/yaml.ts';
-
-export const STANDARD_GROUP_TYPES = ['select', 'url-test', 'fallback', 'load-balance'] as const;
-
-export const HEALTH_CHECK_GROUP_TYPES = new Set<string>(['url-test', 'fallback', 'load-balance']);
-
-const HEALTH_CHECK_ONLY_FIELDS = [
-  'url',
-  'interval',
-  'timeout',
-  'max-failed-times',
-  'expected-status',
-  'lazy',
-] as const;
 
 // 对齐 Mihomo 手册 load-balance.strategy 可选值
 export const LOAD_BALANCE_STRATEGIES = [
@@ -114,7 +108,7 @@ export function serializeProxyGroupsYaml(
 }
 
 /**
- * 切换策略组类型时清理新类型不适用的标准字段，防止界面隐藏后仍残留脏配置写入 YAML。
+ * 切换策略组类型时清理新类型不适用的标准字段，并为探测类策略组仅对未设置项填入显式默认值。
  * 目标为自定义/未知类型时保留原字段，避免误删非标准扩展参数。
  */
 export function switchProxyGroupType(
@@ -127,16 +121,16 @@ export function switchProxyGroupType(
     return next;
   }
 
-  if (!HEALTH_CHECK_GROUP_TYPES.has(nextType)) {
-    for (const key of HEALTH_CHECK_ONLY_FIELDS) {
-      delete next[key];
+  cleanProxyGroupFieldsForType(next, nextType);
+  if (HEALTH_CHECK_GROUP_TYPES.has(nextType)) {
+    for (const [key, defaultValue] of Object.entries(DEFAULT_HEALTH_CHECK_PARAMS)) {
+      if (next[key] === undefined || next[key] === null) {
+        next[key] = defaultValue;
+      }
     }
   }
-  if (nextType !== 'url-test') {
-    delete next.tolerance;
-  }
-  if (nextType !== 'load-balance') {
-    delete next.strategy;
+  if (nextType === 'load-balance' && (next.strategy === undefined || next.strategy === null)) {
+    next.strategy = DEFAULT_LOAD_BALANCE_STRATEGY;
   }
   return next;
 }

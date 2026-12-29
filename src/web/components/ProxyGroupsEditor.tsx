@@ -1,11 +1,13 @@
 import { useMemo, useRef, useState } from 'react';
 import { FILTER_PREFIX, SOURCE_PREFIX, hasNativeProviderGroup } from '../../shared/compose.ts';
-import { BUILTIN_PROXY_TARGET_LIST } from '../../shared/schema.ts';
+import {
+  BUILTIN_PROXY_TARGET_LIST,
+  HEALTH_CHECK_GROUP_TYPES,
+  STANDARD_GROUP_TYPES,
+} from '../../shared/schema.ts';
 import { YamlEditorBox } from './YamlEditorBox.tsx';
 import {
-  HEALTH_CHECK_GROUP_TYPES,
   LOAD_BALANCE_STRATEGIES,
-  STANDARD_GROUP_TYPES,
   parseProxyGroupsYaml,
   serializeProxyGroupsYaml,
   switchProxyGroupType,
@@ -345,7 +347,7 @@ export function ProxyGroupsEditor({
                         type="button"
                         disabled={idx === 0}
                         onClick={() => moveGroupAt(idx, -1)}
-                        className="btn-secondary whitespace-nowrap px-2 py-0.5 text-xs"
+                        className="btn-secondary min-w-[32px] whitespace-nowrap px-2.5 py-1.5 text-xs sm:min-w-0 sm:px-2 sm:py-0.5"
                         aria-label="上移策略组"
                       >
                         ↑
@@ -354,7 +356,7 @@ export function ProxyGroupsEditor({
                         type="button"
                         disabled={idx === parsedInitial.groups.length - 1}
                         onClick={() => moveGroupAt(idx, 1)}
-                        className="btn-secondary whitespace-nowrap px-2 py-0.5 text-xs"
+                        className="btn-secondary min-w-[32px] whitespace-nowrap px-2.5 py-1.5 text-xs sm:min-w-0 sm:px-2 sm:py-0.5"
                         aria-label="下移策略组"
                       >
                         ↓
@@ -362,7 +364,7 @@ export function ProxyGroupsEditor({
                       <button
                         type="button"
                         onClick={() => removeGroupAt(idx)}
-                        className="btn-danger whitespace-nowrap px-2.5 py-0.5 text-xs"
+                        className="btn-danger whitespace-nowrap px-2.5 py-1.5 text-xs sm:py-0.5"
                       >
                         删除
                       </button>

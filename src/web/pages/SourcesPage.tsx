@@ -350,7 +350,7 @@ export function SourcesPage({ sources, onChanged, notify }: SourcesPageProps) {
             <button
               type="button"
               onClick={() => setShowCreateForm((v) => !v)}
-              className={showCreateForm ? 'btn-secondary text-xs py-1' : 'btn-primary text-xs py-1'}
+              className={showCreateForm ? 'btn-secondary text-xs py-1.5 sm:py-1' : 'btn-primary text-xs py-1.5 sm:py-1'}
             >
               {showCreateForm ? '收起' : '新建'}
             </button>
@@ -370,7 +370,7 @@ export function SourcesPage({ sources, onChanged, notify }: SourcesPageProps) {
                 <button
                   type="button"
                   onClick={() => setMode('remote')}
-                  className={`rounded-md px-3 py-1 cursor-pointer ${
+                  className={`rounded-md px-3 py-1.5 sm:py-1 cursor-pointer ${
                     mode === 'remote' ? 'bg-white font-medium text-slate-900 shadow-xs' : 'text-slate-600'
                   }`}
                 >
@@ -379,7 +379,7 @@ export function SourcesPage({ sources, onChanged, notify }: SourcesPageProps) {
                 <button
                   type="button"
                   onClick={() => setMode('local')}
-                  className={`rounded-md px-3 py-1 cursor-pointer ${
+                  className={`rounded-md px-3 py-1.5 sm:py-1 cursor-pointer ${
                     mode === 'local' ? 'bg-white font-medium text-slate-900 shadow-xs' : 'text-slate-600'
                   }`}
                 >
@@ -558,7 +558,7 @@ export function SourcesPage({ sources, onChanged, notify }: SourcesPageProps) {
                     )}
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <div className="grid grid-cols-3 gap-2 sm:flex sm:flex-wrap sm:items-center sm:shrink-0">
                     <button
                       type="button"
                       disabled={source.type !== 'remote' || refreshingId === source.id}
@@ -664,8 +664,8 @@ export function SourcesPage({ sources, onChanged, notify }: SourcesPageProps) {
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/50 p-4">
           <form
             onSubmit={submitEdit}
-            className={`card flex w-full flex-col gap-4 p-5 ${
-              editingSource.type === 'local' ? 'max-w-5xl max-h-[90vh]' : 'max-w-2xl'
+            className={`card flex w-full flex-col gap-4 p-4 sm:p-5 ${
+              editingSource.type === 'local' ? 'max-w-5xl max-h-[90dvh]' : 'max-w-2xl'
             }`}
           >
             <h3 className="text-sm font-semibold">
@@ -744,7 +744,7 @@ export function SourcesPage({ sources, onChanged, notify }: SourcesPageProps) {
                   </label>
                 </div>
                 {editYamlLoading ? (
-                  <div className="flex h-[60vh] min-h-[340px] items-center justify-center bg-white text-xs text-slate-400">
+                  <div className="flex h-[52dvh] min-h-[280px] items-center justify-center bg-white text-xs text-slate-400 sm:h-[60vh] sm:min-h-[340px]">
                     正在加载 YAML...
                   </div>
                 ) : (
@@ -752,7 +752,7 @@ export function SourcesPage({ sources, onChanged, notify }: SourcesPageProps) {
                     key={editYamlKey}
                     ref={editYamlRef}
                     borderless
-                    heightClass="h-[60vh] min-h-[340px]"
+                    heightClass="h-[52dvh] min-h-[280px] sm:h-[60vh] sm:min-h-[340px]"
                     initialValue={editRawYaml}
                     ariaLabel="YAML 内容编辑器"
                   />

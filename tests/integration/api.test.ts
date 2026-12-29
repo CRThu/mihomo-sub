@@ -409,26 +409,94 @@ describe('服务端集成测试（真实 YAML 存储 + 模拟上游 + 多订阅�
       'MATCH,节点选择',
     ]);
 
-    // base 槽位重复键冲突应显式返回 422
-    const conflictBaseId = (
+    // 多模板统一合并：base 标量覆盖、dns 对象深合并与数组去重、同名策略组原地合并且均输出 warning
+    const patchBaseId = (
       (await (
         await authedJson('/api/templates', 'POST', {
-          name: '冲突基础',
+          name: '覆盖基础',
           slot: 'base',
           content: 'mode: global\n',
         })
       ).json()) as { item: { id: string } }
     ).item.id;
+    const baseDnsId = (
+      (await (
+        await authedJson('/api/templates', 'POST', {
+          name: '基础DNS含列表',
+          slot: 'dns',
+          content: 'dns:\n  enable: true\n  enhanced-mode: fake-ip\n  fake-ip-filter:\n    - "*.lan"\n    - "+.local"\n',
+        })
+      ).json()) as { item: { id: string } }
+    ).item.id;
+    const patchDnsId = (
+      (await (
+        await authedJson('/api/templates', 'POST', {
+          name: '补丁DNS',
+          slot: 'dns',
+          content: 'dns:\n  fake-ip-filter:\n    - "+.local"\n    - "+.dirvt.com"\n  nameserver-policy:\n    +.dirvt.com: 100.100.100.100\n',
+        })
+      ).json()) as { item: { id: string } }
+    ).item.id;
+    const patchPgId = (
+      (await (
+        await authedJson('/api/templates', 'POST', {
+          name: '补丁策略组',
+          slot: 'proxy-groups',
+          content: 'proxy-groups:\n  - name: 节点选择\n    proxies:\n      - $SOURCE:自建\n',
+        })
+      ).json()) as { item: { id: string } }
+    ).item.id;
     await authedJson(`/api/profiles/${profB.id}`, 'PUT', {
       templates: {
-        base: [tplBySlot.base, conflictBaseId],
+        base: [tplBySlot.base, patchBaseId],
+        dns: [baseDnsId, patchDnsId],
+        'proxy-groups': [pgHkId, patchPgId],
+        rules: [tplBySlot.rules],
+      },
+    });
+    const mergedSubRes = await app.request(`/sub/${profB.token}`);
+    expect(mergedSubRes.status).toBe(200);
+    const mergedSubDoc = parseYamlObject(await mergedSubRes.text());
+    expect(mergedSubDoc.mode).toBe('global');
+    expect(mergedSubDoc.dns).toEqual({
+      enable: true,
+      'enhanced-mode': 'fake-ip',
+      'fake-ip-filter': ['*.lan', '+.local', '+.dirvt.com'],
+      'nameserver-policy': { '+.dirvt.com': '100.100.100.100' },
+    });
+    expect((mergedSubDoc['proxy-groups'] as Array<{ name: string; proxies: string[] }>)[0]?.proxies).toEqual([
+      '<主机场> 香港 01',
+      'DIRECT',
+      '自建新加坡',
+    ]);
+    const mergedPreview = (await (
+      await authedJson(`/api/profiles/${profB.id}/preview`, 'GET')
+    ).json()) as { issues: Array<{ level: string; code: string }> };
+    expect(mergedPreview.issues.some((i) => i.code === 'TEMPLATE_KEY_OVERRIDDEN' && i.level === 'warning')).toBe(true);
+    expect(mergedPreview.issues.some((i) => i.code === 'TEMPLATE_ARRAY_MERGED' && i.level === 'warning')).toBe(true);
+    expect(mergedPreview.issues.some((i) => i.code === 'PROXY_GROUP_MERGED' && i.level === 'warning')).toBe(true);
+
+    // 真正结构错误（如策略组含非字符串成员）仍显式返回 422 阻止下发
+    const brokenPgId = (
+      (await (
+        await authedJson('/api/templates', 'POST', {
+          name: '非法策略组',
+          slot: 'proxy-groups',
+          content: 'proxy-groups:\n  - name: 节点选择\n    type: select\n    proxies:\n      - 123\n',
+        })
+      ).json()) as { item: { id: string } }
+    ).item.id;
+    await authedJson(`/api/profiles/${profB.id}`, 'PUT', {
+      templates: {
+        base: [tplBySlot.base],
         dns: [tplBySlot.dns],
-        'proxy-groups': [pgHkId],
+        'proxy-groups': [brokenPgId],
         rules: [tplBySlot.rules],
       },
     });
     expect((await app.request(`/sub/${profB.token}`)).status).toBe(422);
-    // 恢复无冲突 base
+
+    // 恢复正常单模板组合
     await authedJson(`/api/profiles/${profB.id}`, 'PUT', {
       templates: {
         base: [tplBySlot.base],
@@ -612,12 +680,12 @@ describe('服务端集成测试（真实 YAML 存储 + 模拟上游 + 多订阅�
     expect((await app.request('/api/sources', { headers: { Cookie: oldCookie } })).status).toBe(401);
     expect((await authedJson('/api/sources', 'GET')).status).toBe(200);
 
-    // 15. 备份导出不含密码哈希/会话密钥，且可完整恢复到全新的存储目录
+    // 15. 备份导出不含密码哈希/会话密钥，且显式包含生效的默认 subPath，可完整恢复到全新目录
     const backupRes = await authedJson('/api/backup', 'GET');
     const backupYaml = await backupRes.text();
     expect(backupYaml).not.toContain('passwordHash');
     expect(backupYaml).not.toContain('sessionSecret');
-    expect(backupYaml).not.toContain('settings:');
+    expect(backupYaml).toContain('subPath: /sub');
     expect(backupYaml).toContain('fetchTimeoutSeconds: 8');
 
     const restoreDir = await mkdtemp(path.join(os.tmpdir(), 'mihomo-sub-restore-'));
@@ -625,6 +693,7 @@ describe('服务端集成测试（真实 YAML 存储 + 模拟上游 + 多订阅�
       const restoredStore = new YamlStore(restoreDir);
       await restoredStore.init();
       await restoredStore.importBackupYaml(backupYaml);
+      expect(restoredStore.getSettings()).toEqual({ subPath: '/sub' });
       expect(restoredStore.listSources()).toHaveLength(2);
       expect(restoredStore.listProfiles()).toHaveLength(2);
       expect(restoredStore.listRuleSets()).toHaveLength(3);
@@ -1366,6 +1435,7 @@ describe('服务端集成测试（真实 YAML 存储 + 模拟上游 + 多订阅�
       'formatVersion: 1\nexportedAt: "2026-01-01T00:00:00.000Z"\n',
       'formatVersion: 2\nexportedAt: "2026-01-01T00:00:00.000Z"\nsources: []\nsourceCaches: {}\nruleSets: []\ntemplates: []\nprofiles: []\n',
       'formatVersion: 1\nexportedAt: "2026-01-01T00:00:00.000Z"\nsources: []\nsourceCaches:\n  "../evil": "x"\nruleSets: []\ntemplates: []\nprofiles: []\n',
+      'formatVersion: 1\nexportedAt: "2026-01-01T00:00:00.000Z"\nsources:\n  - id: src_no_cache\n    name: 缺缓存本地源\n    type: local\n    fetchTimeoutSeconds: 15\n    refreshIntervalMinutes: 0\n    enabled: true\n    proxyCount: 0\n    version: 1\n    hasTemplateCandidate: false\n    createdAt: "2026-01-01T00:00:00.000Z"\n    updatedAt: "2026-01-01T00:00:00.000Z"\nsourceCaches: {}\nruleSets: []\ntemplates: []\nprofiles: []\n',
     ];
     for (const yaml of badPayloads) {
       expect((await authedJson('/api/backup', 'POST', { yaml })).status).toBe(400);
@@ -1380,6 +1450,16 @@ describe('服务端集成测试（真实 YAML 存储 + 模拟上游 + 多订阅�
       subPath: '/keep-me',
     });
     expect((await app.request(`/keep-me/${profToken}`)).status).toBe(200);
+
+    // 导入无 settings 字段的备份时自动补齐并切换为默认 /sub
+    const noSettingsYaml =
+      'formatVersion: 1\nexportedAt: "2026-01-01T00:00:00.000Z"\nsources: []\nsourceCaches: {}\nruleSets: []\ntemplates: []\nprofiles:\n  - id: pf_def\n    name: 默认路径订阅\n    description: ""\n    token: tok_default_sub_01234567\n    enabled: true\n    filename: mihomo.yaml\n    updateIntervalHours: 24\n    stalePolicy: stale-with-header\n    templates: {}\n    version: 1\n    createdAt: "2026-01-01T00:00:00.000Z"\n    updatedAt: "2026-01-01T00:00:00.000Z"\n';
+    expect((await authedJson('/api/backup', 'POST', { yaml: noSettingsYaml })).status).toBe(200);
+    expect((await (await authedJson('/api/settings', 'GET')).json()) as { subPath: string }).toEqual({
+      subPath: '/sub',
+    });
+    expect((await app.request('/sub/tok_default_sub_01234567')).status).toBe(200);
+    expect((await app.request('/keep-me/tok_default_sub_01234567')).status).toBe(404);
   });
 
   test('settings.yaml 存在非法 subPath 时 HTTP 层安全回退至启动默认路径', async () => {
@@ -1412,6 +1492,18 @@ describe('服务端集成测试（真实 YAML 存储 + 模拟上游 + 多订阅�
     const token = ((await profRes.json()) as { item: { token: string } }).item.token;
     expect((await app.request(`/env-fallback/${token}`)).status).toBe(200);
     expect((await app.request(`/sub/${token}`)).status).toBe(404);
+
+    // 导出备份时应输出安全回退后的生效路径，而非磁盘上损坏的 /api
+    const backupYaml = await (await app.request('/api/backup', { headers: { Cookie: cookie } })).text();
+    expect(backupYaml).toContain('subPath: /env-fallback');
+    expect(backupYaml).not.toContain('subPath: /api');
+    const restoreDir = await mkdtemp(path.join(tempDir, 'env-restore-'));
+    const restoredStore = new YamlStore(restoreDir);
+    await restoredStore.init();
+    await restoredStore.importBackupYaml(backupYaml);
+    const restoredApp = createApp({ store: restoredStore, staticDir: path.join(tempDir, 'no-static') });
+    expect((await restoredApp.request(`/env-fallback/${token}`)).status).toBe(200);
+    expect((await restoredApp.request(`/sub/${token}`)).status).toBe(404);
   });
 
   test('并发 refresh 与并发写操作保持串行一致且无 500', async () => {

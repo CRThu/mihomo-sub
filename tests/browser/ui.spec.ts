@@ -1257,6 +1257,42 @@ test.describe('模板片段与策略组编辑器：手动创建、槽位筛选�
     await expect(listCard.getByText('策略组排序测试', { exact: true })).toBeVisible();
     expect(tracker.matchedExpected.some((e) => e.includes('409') && e.includes('/api/templates/'))).toBe(true);
 
+    // 5. rule-providers / rules 槽位预设标签一键带入与覆盖确认（其他槽位不显示）
+    await listCard.getByRole('button', { name: 'base', exact: true }).click();
+    await listCard.getByRole('button', { name: '新建', exact: true }).click();
+    await expect(editorCard.getByRole('button', { name: '预设：clash-rules-mrs' })).toHaveCount(0);
+
+    await listCard.getByRole('button', { name: 'rule-providers', exact: true }).click();
+    await listCard.getByRole('button', { name: '新建', exact: true }).click();
+    const tplCm = editorCard.locator('.cm-content[aria-label="模板 YAML 内容编辑器"]');
+    await editorCard.getByRole('button', { name: '预设：clash-rules-mrs' }).click();
+    await expect(tplCm).toContainText('format: mrs');
+    await expect(tplCm).toContainText('CRThu/clash-rules-mrs@release/loyalsoldier/cncidr.mrs');
+    await editorCard.getByLabel('名称', { exact: true }).fill('MRS-规则集');
+    await editorCard.getByRole('button', { name: '保存', exact: true }).click();
+    await expect(listCard.getByText('MRS-规则集', { exact: true })).toBeVisible();
+
+    await listCard.getByRole('button', { name: 'rules', exact: true }).click();
+    await listCard.getByRole('button', { name: '新建', exact: true }).click();
+    await tplCm.click();
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.type('rules:\n  - MATCH,DIRECT');
+    // 已有自定义内容时：取消保留原内容，确认才覆盖为预设
+    page.once('dialog', (d) => {
+      expect(d.message()).toContain('预设：clash-rules-mrs');
+      void d.dismiss();
+    });
+    await editorCard.getByRole('button', { name: '预设：clash-rules-mrs' }).click();
+    await expect(tplCm).toContainText('MATCH,DIRECT');
+
+    page.once('dialog', (d) => void d.accept());
+    await editorCard.getByRole('button', { name: '预设：clash-rules-mrs' }).click();
+    await expect(tplCm).toContainText('RULE-SET,private,DIRECT');
+    await expect(tplCm).toContainText('MATCH,PROXY');
+    await editorCard.getByLabel('名称', { exact: true }).fill('MRS-分流规则');
+    await editorCard.getByRole('button', { name: '保存', exact: true }).click();
+    await expect(listCard.getByText('MRS-分流规则', { exact: true })).toBeVisible();
+
     tracker.assertClean();
   });
 });

@@ -497,14 +497,14 @@ export function ProfilesPage({
               <button
                 type="button"
                 disabled={busy}
-                className="btn-secondary text-xs py-1"
+                className="btn-secondary text-xs py-1.5 sm:py-1"
                 onClick={() => void rotateToken()}
               >
                 重置
               </button>
               <button
                 type="button"
-                className="btn-secondary text-xs py-1"
+                className="btn-secondary text-xs py-1.5 sm:py-1"
                 onClick={() => void copyText(subUrl, '订阅链接')}
               >
                 复制
@@ -514,13 +514,13 @@ export function ProfilesPage({
 
           {/* 左右分栏：模板组合 + 实时预览 */}
           <div className="grid gap-5 lg:grid-cols-12 items-start">
-            <div className="space-y-4 lg:col-span-5">
-              {/* 1. 选择模板片段（每个槽位支持 0/1/多个，重复键或同名策略组直接报错） */}
+            <div className="min-w-0 space-y-4 lg:col-span-5">
+              {/* 1. 选择模板片段（每个槽位支持 0/1/多个；对象深合并、列表追加去重、同名组原地合并并告警） */}
               <div className="card p-4 space-y-3">
                 <div className="space-y-0.5">
                   <h3 className="text-sm font-semibold text-slate-800">1. 选择模板片段</h3>
                   <p className="text-xs text-slate-500">
-                    每个槽位可勾选 1 个或多个模板并排序；节点由 <code>proxy-groups</code> 里的 <code>$FILTER:</code> / <code>$SOURCE:</code> 自动汇总，键/策略组名冲突直接报错。
+                    每个槽位可勾选 1 个或多个模板并排序；对象递归深合并、多模板列表按序追加去重、同名策略组原地合并（标量/异型后者覆盖），覆盖与合并均告警；节点由 <code>proxy-groups</code> 里的 <code>$FILTER:</code> / <code>$SOURCE:</code> 自动汇总。
                   </p>
                 </div>
 
@@ -691,7 +691,7 @@ export function ProfilesPage({
             </div>
 
             {/* 右栏：实时 YAML 预览与只读节点明细 */}
-            <div className="card overflow-hidden lg:col-span-7 lg:sticky lg:top-4">
+            <div className="card min-w-0 overflow-hidden lg:col-span-7 lg:sticky lg:top-4">
               <div className="border-b border-slate-200 px-4 py-3 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2 text-xs">
                   {proxiesLoading && keptItems.length === 0 ? (
@@ -717,7 +717,7 @@ export function ProfilesPage({
                   <button
                     type="button"
                     onClick={() => setPreviewTab('structure')}
-                    className={`rounded-md px-2.5 py-1 cursor-pointer ${
+                    className={`rounded-md px-2.5 py-1.5 sm:py-1 cursor-pointer ${
                       previewTab === 'structure' ? 'bg-white font-medium text-slate-900 shadow-xs' : 'text-slate-600'
                     }`}
                   >
@@ -726,7 +726,7 @@ export function ProfilesPage({
                   <button
                     type="button"
                     onClick={() => setPreviewTab('full')}
-                    className={`rounded-md px-2.5 py-1 cursor-pointer ${
+                    className={`rounded-md px-2.5 py-1.5 sm:py-1 cursor-pointer ${
                       previewTab === 'full' ? 'bg-white font-medium text-slate-900 shadow-xs' : 'text-slate-600'
                     }`}
                   >
@@ -735,7 +735,7 @@ export function ProfilesPage({
                   <button
                     type="button"
                     onClick={() => setPreviewTab('nodes')}
-                    className={`rounded-md px-2.5 py-1 cursor-pointer ${
+                    className={`rounded-md px-2.5 py-1.5 sm:py-1 cursor-pointer ${
                       previewTab === 'nodes' ? 'bg-white font-medium text-slate-900 shadow-xs' : 'text-slate-600'
                     }`}
                   >
@@ -811,7 +811,9 @@ export function ProfilesPage({
                 <div className="max-h-[68vh] overflow-auto">
                   {keptItems.length === 0 ? (
                     <p className="p-8 text-center text-sm text-slate-400">
-                      请在左侧选择包含 <code>$FILTER:</code> 或 <code>$SOURCE:</code> 引用的 <code>proxy-groups</code> 模板。
+                      <span className="lg:hidden">请在上方</span>
+                      <span className="hidden lg:inline">请在左侧</span>
+                      选择包含 <code>$FILTER:</code> 或 <code>$SOURCE:</code> 引用的 <code>proxy-groups</code> 模板。
                     </p>
                   ) : (
                     <table className="w-full text-left text-xs">

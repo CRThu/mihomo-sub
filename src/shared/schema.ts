@@ -24,6 +24,55 @@ export const BUILTIN_PROXY_TARGET_LIST = [
 ] as const;
 export const BUILTIN_PROXY_TARGETS = new Set<string>(BUILTIN_PROXY_TARGET_LIST);
 
+export const STANDARD_GROUP_TYPES = ['select', 'url-test', 'fallback', 'load-balance'] as const;
+export const HEALTH_CHECK_GROUP_TYPES = new Set<string>(['url-test', 'fallback', 'load-balance']);
+const HEALTH_CHECK_ONLY_FIELDS = [
+  'url',
+  'interval',
+  'timeout',
+  'max-failed-times',
+  'expected-status',
+  'lazy',
+] as const;
+
+// 切换至探测类策略组时填入的显式默认值（expected-status 与 tolerance 保持留空交由用户/内核决定）
+export const DEFAULT_HEALTH_CHECK_PARAMS = {
+  url: 'https://www.gstatic.com/generate_204',
+  interval: 300,
+  timeout: 5000,
+  'max-failed-times': 5,
+  lazy: true,
+} as const;
+export const DEFAULT_LOAD_BALANCE_STRATEGY = 'consistent-hashing';
+
+/** 清理不适用于目标标准策略组类型的专有字段并返回被清理字段名；未知自定义类型保持原样避免误删扩展参数 */
+export function cleanProxyGroupFieldsForType(
+  group: Record<string, unknown>,
+  nextType: string,
+): string[] {
+  if (!(STANDARD_GROUP_TYPES as readonly string[]).includes(nextType)) {
+    return [];
+  }
+  const removed: string[] = [];
+  if (!HEALTH_CHECK_GROUP_TYPES.has(nextType)) {
+    for (const key of HEALTH_CHECK_ONLY_FIELDS) {
+      if (Object.prototype.hasOwnProperty.call(group, key)) {
+        delete group[key];
+        removed.push(key);
+      }
+    }
+  }
+  if (nextType !== 'url-test' && Object.prototype.hasOwnProperty.call(group, 'tolerance')) {
+    delete group.tolerance;
+    removed.push('tolerance');
+  }
+  if (nextType !== 'load-balance' && Object.prototype.hasOwnProperty.call(group, 'strategy')) {
+    delete group.strategy;
+    removed.push('strategy');
+  }
+  return removed;
+}
+
 export const MAX_REFRESH_INTERVAL_MINUTES = 10080;
 export const MAX_FILTER_PATTERNS = 200;
 export const MAX_REPLACEMENTS = 100;
@@ -148,6 +197,7 @@ export type Profile = z.infer<typeof ProfileSchema>;
 export const DEFAULT_USER_AGENT = 'clash-verge/v2.6.0';
 export const DEFAULT_REFRESH_INTERVAL_MINUTES = 360;
 export const DEFAULT_FETCH_TIMEOUT_SECONDS = 15;
+export const DEFAULT_SUB_PATH = '/sub';
 
 export type ProxyObject = Record<string, unknown> & {
   name: string;

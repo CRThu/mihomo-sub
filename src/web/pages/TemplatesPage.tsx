@@ -22,6 +22,68 @@ const SLOT_EXAMPLES: Record<TemplateSlot, string> = {
   rules: 'rules:\n  - GEOIP,CN,DIRECT\n  - MATCH,节点选择\n',
 };
 
+interface SlotPreset {
+  label: string;
+  title: string;
+  content: string;
+}
+
+const SLOT_PRESETS: Partial<Record<TemplateSlot, SlotPreset[]>> = {
+  'rule-providers': [
+    {
+      label: '预设：clash-rules-mrs',
+      title: 'CRThu/clash-rules-mrs',
+      content: [
+        'rule-providers:',
+        '  cncidr:',
+        '    behavior: ipcidr',
+        '    format: mrs',
+        '    interval: 86400',
+        '    path: ./ruleset/cncidr.mrs',
+        '    type: http',
+        '    url: https://cdn.jsdelivr.net/gh/CRThu/clash-rules-mrs@release/loyalsoldier/cncidr.mrs',
+        '  direct:',
+        '    behavior: domain',
+        '    format: mrs',
+        '    interval: 86400',
+        '    path: ./ruleset/direct.mrs',
+        '    type: http',
+        '    url: https://cdn.jsdelivr.net/gh/CRThu/clash-rules-mrs@release/loyalsoldier/direct.mrs',
+        '  lancidr:',
+        '    behavior: ipcidr',
+        '    format: mrs',
+        '    interval: 86400',
+        '    path: ./ruleset/lancidr.mrs',
+        '    type: http',
+        '    url: https://cdn.jsdelivr.net/gh/CRThu/clash-rules-mrs@release/loyalsoldier/lancidr.mrs',
+        '  private:',
+        '    behavior: domain',
+        '    format: mrs',
+        '    interval: 86400',
+        '    path: ./ruleset/private.mrs',
+        '    type: http',
+        '    url: https://cdn.jsdelivr.net/gh/CRThu/clash-rules-mrs@release/loyalsoldier/private.mrs',
+        '',
+      ].join('\n'),
+    },
+  ],
+  rules: [
+    {
+      label: '预设：clash-rules-mrs',
+      title: '配套规则集（MATCH,PROXY）',
+      content: [
+        'rules:',
+        '  - RULE-SET,private,DIRECT',
+        '  - RULE-SET,lancidr,DIRECT,no-resolve',
+        '  - RULE-SET,direct,DIRECT',
+        '  - RULE-SET,cncidr,DIRECT',
+        '  - MATCH,PROXY',
+        '',
+      ].join('\n'),
+    },
+  ],
+};
+
 interface TemplatesPageProps {
   templates: TemplateView[];
   sources: SourceView[];
@@ -61,10 +123,22 @@ export function TemplatesPage({
   }, [onDirtyChange]);
 
   const filtered = filterSlot === 'all' ? templates : templates.filter((t) => t.slot === filterSlot);
+  const slotPresets = SLOT_PRESETS[slot] ?? [];
 
   const confirmDiscard = (message = '当前模板片段有未保存修改，确定放弃吗？') => {
     if (!dirty) return true;
     return window.confirm(message);
+  };
+
+  const handleApplyPreset = (preset: SlotPreset) => {
+    if (busy || content === preset.content) return;
+    // 未修改的默认示例与空内容直接填充，避免新建时多一次确认；其余内容需确认防误覆盖
+    if (content.trim() !== '' && content !== SLOT_EXAMPLES[slot]) {
+      if (!window.confirm(`确定用「${preset.label}」覆盖当前 YAML 内容吗？`)) return;
+    }
+    editSeqRef.current += 1;
+    setContent(preset.content);
+    setDirty(true);
   };
 
   const startNew = (defaultSlot: TemplateSlot = 'proxy-groups') => {
@@ -173,7 +247,7 @@ export function TemplatesPage({
 
   return (
     <div className="grid gap-5 lg:grid-cols-12">
-      <div className="card overflow-hidden lg:col-span-4 self-start">
+      <div className="card min-w-0 overflow-hidden lg:col-span-4 self-start">
         <div className="border-b border-slate-200 p-3 space-y-2">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold text-slate-800">模板片段（{templates.length}）</h2>
@@ -181,7 +255,7 @@ export function TemplatesPage({
               type="button"
               disabled={busy}
               onClick={() => startNew(filterSlot === 'all' ? 'proxy-groups' : filterSlot)}
-              className="btn-primary text-xs py-1"
+              className="btn-primary text-xs py-1.5 sm:py-1"
             >
               新建
             </button>
@@ -190,7 +264,7 @@ export function TemplatesPage({
             <button
               type="button"
               onClick={() => setFilterSlot('all')}
-              className={`rounded px-2 py-0.5 text-xs cursor-pointer ${
+              className={`rounded px-2.5 py-1.5 sm:px-2 sm:py-0.5 text-xs cursor-pointer ${
                 filterSlot === 'all' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600'
               }`}
             >
@@ -201,7 +275,7 @@ export function TemplatesPage({
                 key={s}
                 type="button"
                 onClick={() => setFilterSlot(s)}
-                className={`rounded px-2 py-0.5 font-mono text-xs cursor-pointer ${
+                className={`rounded px-2.5 py-1.5 sm:px-2 sm:py-0.5 font-mono text-xs cursor-pointer ${
                   filterSlot === s ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600'
                 }`}
               >
@@ -252,10 +326,11 @@ export function TemplatesPage({
         )}
       </div>
 
-      <div className="card p-5 lg:col-span-8">
+      <div className="card min-w-0 p-4 sm:p-5 lg:col-span-8">
         {editingId === null ? (
           <div className="py-12 text-center text-sm text-slate-400">
-            选择左侧模板片段编辑，或点击「新建」。
+            <span className="lg:hidden">选择上方模板片段编辑，或点击「新建」。</span>
+            <span className="hidden lg:inline">选择左侧模板片段编辑，或点击「新建」。</span>
           </div>
         ) : (
           <div className="space-y-4">
@@ -361,7 +436,25 @@ export function TemplatesPage({
               />
             ) : (
               <div className="space-y-1">
-                <span className="text-xs font-medium text-slate-600">YAML 内容（含顶层键）</span>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-slate-600">YAML 内容（含顶层键）</span>
+                  {slotPresets.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {slotPresets.map((preset) => (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          disabled={busy}
+                          title={preset.title}
+                          onClick={() => handleApplyPreset(preset)}
+                          className="rounded border border-slate-200 bg-slate-50 px-2 py-1 sm:py-0.5 text-xs text-slate-600 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 cursor-pointer transition-colors disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
                 <YamlEditorBox
                   key={editingId}
                   value={content}

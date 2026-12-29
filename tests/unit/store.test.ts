@@ -509,7 +509,14 @@ describe('YamlStore 纯 YAML 存储层', () => {
     });
     await store.saveSettings({ subPath: 'my-sub' });
     await store.createSource(makeSource({ id: 'src_old', name: '旧源' }), SOURCE_YAML_HK);
-    await store.createSource(makeSource({ id: 'src_nocache', name: '无缓存源' }));
+    await store.createSource(
+      makeSource({
+        id: 'src_nocache',
+        name: '未拉取远程源',
+        type: 'remote',
+        url: 'https://example.com/empty.yaml',
+      }),
+    );
     await store.createTemplate(makeTemplate({ id: 'tpl_old', name: '旧模板', slot: 'base' }), 'mode: rule\n');
     await store.createRuleSet(makeRuleSet({ id: 'rs_old', name: '旧筛选', sourceIds: ['src_old'] }));
     await store.createProfile(
@@ -555,7 +562,7 @@ describe('YamlStore 纯 YAML 存储层', () => {
       expect(await target.getSourceRawYaml('src_old')).toBe(SOURCE_YAML_HK);
       expect((await target.getTemplate('tpl_old'))?.content).toBe('mode: rule\n');
 
-      // 无 settings 字段的备份保留目标现有 settings
+      // 无 settings 字段或 settings 为空对象时，自动补齐/重置为默认 /sub 并写入 settings.yaml
       const noSettingsBackup = stringifyYaml({
         formatVersion: 1,
         exportedAt: NOW,
@@ -566,14 +573,55 @@ describe('YamlStore 纯 YAML 存储层', () => {
         profiles: [],
       });
       await target.importBackupYaml(noSettingsBackup);
-      expect(target.getSettings()).toEqual({ subPath: 'my-sub' });
+      expect(target.getSettings()).toEqual({ subPath: '/sub' });
       expect(target.listSources()).toEqual([]);
       expect(await readFile(path.join(restoreDir, 'sources.yaml'), 'utf8')).toContain('items: []');
+      expect(await readFile(path.join(restoreDir, 'settings.yaml'), 'utf8')).toContain('subPath: /sub');
+
+      await target.saveSettings({ subPath: '/custom-before-empty' });
+      const emptySettingsBackup = stringifyYaml({
+        formatVersion: 1,
+        exportedAt: NOW,
+        settings: {},
+        sources: [
+          makeSource({
+            id: 'src_remote_empty',
+            name: '未拉取远程源',
+            type: 'remote',
+            url: 'https://example.com/unfetched.yaml',
+          }),
+        ],
+        sourceCaches: {},
+        ruleSets: [],
+        templates: [],
+        profiles: [],
+      });
+      await target.importBackupYaml(emptySettingsBackup);
+      expect(target.getSettings()).toEqual({ subPath: '/sub' });
+      expect(target.listSources().map((s) => s.id)).toEqual(['src_remote_empty']);
 
       const reopened = new YamlStore(restoreDir);
       await reopened.init();
-      expect(reopened.listSources()).toEqual([]);
-      expect(reopened.getSettings()).toEqual({ subPath: 'my-sub' });
+      expect(reopened.listSources().map((s) => s.id)).toEqual(['src_remote_empty']);
+      expect(reopened.getSettings()).toEqual({ subPath: '/sub' });
+
+      // 未显式保存 settings 时导出默认 /sub，传入 resolvedSubPath 时导出解析值
+      const emptyStoreDir = await mkdtemp(path.join(os.tmpdir(), 'mihomo-sub-empty-export-'));
+      try {
+        const emptyStore = new YamlStore(emptyStoreDir);
+        await emptyStore.init();
+        expect(await emptyStore.exportBackupYaml()).toContain('subPath: /sub');
+        expect(await emptyStore.exportBackupYaml({ resolvedSubPath: '/env-feed' })).toContain(
+          'subPath: /env-feed',
+        );
+        await emptyStore.importBackupYaml(noSettingsBackup);
+        expect(emptyStore.getSettings()).toEqual({ subPath: '/sub' });
+        expect(await readFile(path.join(emptyStoreDir, 'settings.yaml'), 'utf8')).toContain(
+          'subPath: /sub',
+        );
+      } finally {
+        await rm(emptyStoreDir, { recursive: true, force: true });
+      }
     } finally {
       await rm(restoreDir, { recursive: true, force: true });
     }
@@ -641,6 +689,19 @@ describe('YamlStore 纯 YAML 存储层', () => {
         label: 'sourceCaches YAML 非法',
         mutate: (p) => {
           p.sourceCaches.src_a = 'proxies: not-an-array\n';
+        },
+      },
+      {
+        label: '本地源缺少对应 sourceCaches',
+        mutate: (p) => {
+          delete p.sourceCaches.src_a;
+        },
+      },
+      {
+        label: '本地源 sourceCaches 键大小写不匹配',
+        mutate: (p) => {
+          p.sources.push(makeSource({ id: 'src_loc_case', name: '大小写不匹配源' }));
+          p.sourceCaches.src_LOC_case = SOURCE_YAML_HK;
         },
       },
       {
